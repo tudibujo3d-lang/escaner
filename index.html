@@ -62,10 +62,11 @@
   #flash.go { animation: fl .35s ease-out; }
   @keyframes fl { from { opacity: .85; } to { opacity: 0; } }
   #camTop { position: absolute; left: 0; right: 0; top: 0; padding: calc(var(--st) + 8px) 14px 8px;
-    display: flex; gap: 10px; align-items: center; background: linear-gradient(rgba(0,0,0,.55), transparent); }
+    display: flex; gap: 6px; align-items: center; background: linear-gradient(rgba(0,0,0,.55), transparent); }
   #camTop .esp { flex: 1; }
+  #camTop .ico { width: 40px; height: 40px; flex: none; }
   #modo { background: rgba(0,0,0,.45); border-radius: 22px; display: flex; padding: 3px; }
-  #modo button { padding: 8px 14px; border-radius: 19px; font-size: 14px; font-weight: 600; color: #ddd; }
+  #modo button { padding: 8px 10px; border-radius: 19px; font-size: 13px; font-weight: 600; color: #ddd; }
   #modo button.on { background: #fff; color: #000; }
   #estado { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 140px);
     background: rgba(0,0,0,.6); padding: 9px 18px; border-radius: 18px; font-size: 18px; font-weight: 600; white-space: nowrap; }
@@ -151,7 +152,8 @@
   <canvas id="capa"></canvas>
   <div id="flash"></div>
   <div id="camTop">
-    <button class="ico" id="bCerrar" aria-label="Salir"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button class="ico" id="bCerrar" aria-label="Atrás"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="ico" id="bDeshacer" aria-label="Deshacer la última foto" hidden><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
     <div class="esp"></div>
     <div id="modo"><button data-m="auto" class="on">Auto</button><button data-m="manual">Manual</button></div>
     <div class="esp"></div>
@@ -174,12 +176,13 @@
 <!-- ============ REVISIÓN ============ -->
 <section id="revision" class="screen">
   <div class="bar">
-    <button class="btn" id="bBorrarTodo" style="padding:8px 12px;font-size:14px">Borrar todo</button>
+    <button class="btn" id="bRevAtras" style="padding:8px 12px;font-size:14px">‹ Inicio</button>
     <h2 id="revTitulo">Páginas</h2>
-    <button class="btn" id="bMas" style="padding:8px 12px;font-size:14px">+ Añadir</button>
+    <button class="btn" id="bBorrarTodo" style="padding:8px 12px;font-size:14px;color:#ff6a62">Borrar todo</button>
   </div>
   <div id="rejilla"></div>
   <div id="revBot">
+    <button class="btn" id="bMas">Seguir escaneando</button>
     <button class="btn pri" id="bPdf">Crear PDF</button>
   </div>
 </section>
@@ -187,7 +190,7 @@
 <!-- ============ EDICIÓN ============ -->
 <section id="edicion" class="screen">
   <div class="bar">
-    <button class="btn" id="edCancelar" style="padding:8px 12px;font-size:14px">Cancelar</button>
+    <button class="btn" id="edCancelar" style="padding:8px 12px;font-size:14px">‹ Atrás</button>
     <h2 id="edTitulo">Página</h2>
     <button class="btn pri" id="edHecho" style="padding:8px 14px;font-size:14px">Hecho</button>
   </div>
@@ -246,7 +249,9 @@ function toast(msg, ms = 1800) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('on');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms);
 }
+let pantalla = 'inicio';
 function mostrar(id) {
+  pantalla = id;
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === id));
 }
 
@@ -656,6 +661,46 @@ function lienzo(w, h) { const c = document.createElement('canvas'); c.width = w;
 const aBlob = (c, q = 0.9) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
 
 const MAX_LADO = 2600; // px del lado largo del resultado
+
+/* Busca, desde cada borde hacia dentro (hasta un 12 %), las líneas que no son papel. */
+function recorteBordes(px, w, h) {
+  const L = (x, y) => { const i = (y * w + x) * 4; return Math.min(px[i], px[i + 1], px[i + 2]); };
+  // nivel del papel: percentil 90 de la zona central
+  const muestra = [];
+  for (let y = Math.floor(h * 0.2); y < h * 0.8; y += 7) for (let x = Math.floor(w * 0.2); x < w * 0.8; x += 7) muestra.push(L(x, y));
+  muestra.sort((a, b) => a - b);
+  const papel = muestra[Math.floor(muestra.length * 0.9)] || 255, umbral = papel * 0.82;
+  // mediana de cada línea: un margen de página es blanco casi entero; la espiral, la mesa o una sombra no
+  const med = (vals) => { vals.sort((a, b) => a - b); return vals[vals.length >> 1]; };
+  const col = (x) => { const v = []; for (let y = 0; y < h; y += 4) v.push(L(x, y)); return med(v); };
+  const fil = (y) => { const v = []; for (let x = 0; x < w; x += 4) v.push(L(x, y)); return med(v); };
+  const maxX = Math.floor(w * 0.12), maxY = Math.floor(h * 0.12);
+  let x0 = 0, x1 = w, y0 = 0, y1 = h;
+  while (x0 < maxX && col(x0) < umbral) x0++;
+  while (w - x1 < maxX && col(x1 - 1) < umbral) x1--;
+  while (y0 < maxY && fil(y0) < umbral) y0++;
+  while (h - y1 < maxY && fil(y1 - 1) < umbral) y1--;
+  // un pelín más hacia dentro para no dejar el filo
+  const mx = Math.round(w * 0.004), my = Math.round(h * 0.004);
+  if (x0) x0 = Math.min(maxX, x0 + mx); if (x1 < w) x1 = Math.max(w - maxX, x1 - mx);
+  if (y0) y0 = Math.min(maxY, y0 + my); if (y1 < h) y1 = Math.max(h - maxY, y1 - my);
+  return { x0, y0, x1, y1 };
+}
+function recortar(px, w, { x0, y0, x1, y1 }) {
+  const nw = x1 - x0, out = new Uint8ClampedArray(nw * (y1 - y0) * 4);
+  for (let y = y0; y < y1; y++) out.set(px.subarray((y * w + x0) * 4, (y * w + x1) * 4), (y - y0) * nw * 4);
+  return out;
+}
+/* Realce de nitidez (máscara de enfoque) para que las letras se lean mejor */
+function enfocar(px, w, h, fuerza = 0.9) {
+  const n = w * h, lum = new Uint8ClampedArray(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) lum[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+  const bl = desenfoque(lum, w, h, Math.max(1, Math.round(Math.max(w, h) / 1300)));
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const d = (lum[i] - bl[i]) * fuerza;
+    px[j] += d; px[j + 1] += d; px[j + 2] += d;
+  }
+}
 async function procesar(p) {
   const img = await cargarImagen(p.original);
   const sw = img.width, sh = img.height;
@@ -665,7 +710,11 @@ async function procesar(p) {
   const q = p.quad;
   let ow = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), oh = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
   const k = Math.min(1, MAX_LADO / Math.max(ow, oh)); ow = Math.max(16, Math.round(ow * k)); oh = Math.max(16, Math.round(oh * k));
-  const px = enderezar(src, sw, sh, q, ow, oh);
+  let px = enderezar(src, sw, sh, q, ow, oh);
+  // Encuadre fino: quitar las tiras del borde que no son papel (espiral, mesa, sombra)
+  const rc = recorteBordes(px, ow, oh);
+  if (rc.x0 || rc.y0 || rc.x1 < ow || rc.y1 < oh) { px = recortar(px, ow, rc); ow = rc.x1 - rc.x0; oh = rc.y1 - rc.y0; }
+  if (p.filtro !== 'color') enfocar(px, ow, oh);
   aplicarFiltro(px, ow, oh, p.filtro);
   let c = lienzo(ow, oh); c.getContext('2d').putImageData(new ImageData(px, ow, oh), 0, 0);
   const giro = ((p.giro || 0) % 360 + 360) % 360;
@@ -721,6 +770,8 @@ async function abrirCamara(deviceId) {
   // Enfoque continuo si se puede
   const cap = pista.getCapabilities ? pista.getCapabilities() : {};
   if (cap.focusMode && cap.focusMode.includes('continuous')) pista.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  const st = pista.getSettings ? pista.getSettings() : {};
+  if (st.width) toast(`Cámara: ${Math.max(st.width, st.height)}×${Math.min(st.width, st.height)}`, 1800);
   $('#bLinterna').hidden = !cap.torch; linterna = false; $('#bLinterna').classList.remove('on');
   // Lista de cámaras traseras (los nombres solo aparecen tras dar permiso)
   try {
@@ -741,7 +792,7 @@ function cerrarCamara() {
   stream = null; pista = null;
   try { wakeLock?.release(); } catch {} wakeLock = null;
 }
-function reiniciarDeteccion() { ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
+function reiniciarDeteccion() { historialNit.length = 0; ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
 
 // Coordenadas de vídeo → pantalla (object-fit: cover)
 function mapa() {
@@ -751,6 +802,24 @@ function mapa() {
 }
 
 let tUltDet = 0;
+const historialNit = [];
+const cNit = lienzo(1, 1), xNit = cNit.getContext('2d', { willReadFrequently: true });
+/* Nitidez = energía del laplaciano en el centro de la hoja, a resolución media */
+function medirNitidez(quad) {
+  const xs = quad.map((p) => p[0]), ys = quad.map((p) => p[1]);
+  let bx = Math.min(...xs), by = Math.min(...ys), bw = Math.max(...xs) - bx, bh = Math.max(...ys) - by;
+  bx += bw * 0.2; by += bh * 0.2; bw *= 0.6; bh *= 0.6; // zona central (texto)
+  const k = Math.min(1, 480 / Math.max(bw, bh)), w = Math.max(8, Math.round(bw * k)), h = Math.max(8, Math.round(bh * k));
+  if (cNit.width !== w || cNit.height !== h) { cNit.width = w; cNit.height = h; }
+  xNit.drawImage(video, bx, by, bw, bh, 0, 0, w, h);
+  const d = xNit.getImageData(0, 0, w, h).data;
+  let s = 0, n = 0;
+  for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
+    const i = (y * w + x) * 4, c = d[i + 1] * 4 - d[i - 3] - d[i + 5] - d[i - w * 4 + 1] - d[i + w * 4 + 1];
+    s += c * c; n++;
+  }
+  return n ? s / n : 0;
+}
 function cuadro(t) {
   bucle = requestAnimationFrame(cuadro);
   if (!video.videoWidth || capturando) return;
@@ -792,7 +861,13 @@ function cuadro(t) {
   else {
     prog = Math.min(1, (ahora - estableDesde) / T_ESTABLE);
     txt = prog < 1 ? 'Quieta…' : '';
-    if (prog >= 1) {
+    // Nitidez: no dispara mientras la cámara está enfocando o la imagen tiembla
+    const nit = medirNitidez(ultimaDet.quad);
+    historialNit.push([ahora, nit]); while (historialNit.length && historialNit[0][0] < ahora - 1500) historialNit.shift();
+    const mejorNit = Math.max(...historialNit.map((x) => x[1]));
+    const nitida = nit >= mejorNit * 0.88 || ahora - estableDesde > 2500;
+    if (prog >= 1 && !nitida) { txt = 'Enfocando…'; prog = 0.97; }
+    else if (prog >= 1) {
       // ¿es otra página? (evita repetir la misma si la mano pasa sin girarla)
       const lejos = !quadCaptura || Math.max(...ultimaDet.quad.map((p, i) => dist(p, quadCaptura[i]))) / Math.hypot(vw, vh) > 0.06;
       if (lejos || difFirma(ultimaDet.firma, firmaUltima) > UMBRAL_REPETIDA) capturar(true);
@@ -845,9 +920,10 @@ async function capturar(auto) {
     const quads = libro && ultimaDet && !ultimaDet.parcial
       ? [[quad[0], mid(quad[0], quad[1]), mid(quad[3], quad[2]), quad[3]], [mid(quad[0], quad[1]), quad[1], quad[2], mid(quad[3], quad[2])]]
       : [quad];
+    const toma = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
     for (const q of quads) {
       const p = {
-        id: Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+        id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), toma,
         orden: paginas.length, quad: q, filtro: localStorage.getItem('escaner-filtro') || 'mejorado', giro: 0, original,
       };
       paginas.push(p); await DB.guardar(p);
@@ -864,6 +940,7 @@ function refrescarMiniatura() {
   m.style.backgroundImage = ult && ult.resultado ? `url("${urlDe(ult)}")` : 'none';
   m.innerHTML = paginas.length ? `<b>${paginas.length}</b>` : '';
   $('#listo').disabled = !paginas.length;
+  $('#bDeshacer').hidden = !paginas.length;
   $('#listo').textContent = 'Listo';
 }
 
@@ -981,9 +1058,9 @@ async function hacerPDF(lista, { tam, calidad }) {
     const p = lista[i];
     let img = await cargarImagen(p.resultado), w = img.width, h = img.height, bytes;
     if (calidad === 'normal') {
-      const k = Math.min(1, 1800 / Math.max(w, h)); const c = lienzo(Math.round(w * k), Math.round(h * k));
+      const k = Math.min(1, 2200 / Math.max(w, h)); const c = lienzo(Math.round(w * k), Math.round(h * k));
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); w = c.width; h = c.height;
-      bytes = await aBlob(c, 0.72);
+      bytes = await aBlob(c, 0.8);
     } else bytes = p.resultado;
     if (img.close) img.close();
     let pw, ph, x = 0, y = 0, dw, dh;
@@ -1042,7 +1119,31 @@ async function empezar() {
     alert('No se ha podido abrir la cámara. Revisa en Ajustes › Safari › Cámara que esté permitida para esta web.');
   }
 }
-$('#bCerrar').onclick = () => { cerrarCamara(); if (paginas.length) { pintarRejilla(); mostrar('revision'); } else pintarInicio(); };
+$('#bCerrar').onclick = () => atras();
+/* «Atrás»: cámara → páginas → inicio; edición → páginas; y cierra hojas abiertas */
+function atras() {
+  if ($('#hoja').classList.contains('on')) { $('#hoja').classList.remove('on'); return; }
+  if (pantalla === 'camara') { cerrarCamara(); if (paginas.length) { pintarRejilla(); mostrar('revision'); } else pintarInicio(); }
+  else if (pantalla === 'edicion') $('#edCancelar').click();
+  else if (pantalla === 'revision') pintarInicio();
+}
+// El gesto de volver del iPhone (deslizar desde el borde) y el botón atrás del navegador hacen lo mismo
+history.replaceState({ escaner: 1 }, '');
+history.pushState({ escaner: 2 }, '');
+window.addEventListener('popstate', () => {
+  if (pantalla !== 'inicio') { atras(); history.pushState({ escaner: 2 }, ''); }
+});
+$('#bRevAtras').onclick = () => pintarInicio();
+$('#bDeshacer').onclick = async () => {
+  if (!paginas.length) return;
+  const ult = paginas[paginas.length - 1], toma = ult.toma || ult.id;
+  const fuera = paginas.filter((p) => (p.toma || p.id) === toma);
+  paginas = paginas.filter((p) => (p.toma || p.id) !== toma);
+  for (const p of fuera) { if (p.url) URL.revokeObjectURL(p.url); await DB.borrar(p.id); }
+  firmaUltima = null; quadCaptura = null; armado = true; estableDesde = performance.now();
+  refrescarMiniatura();
+  toast(fuera.length > 1 ? 'Borradas las 2 últimas páginas · vuelve a ponerlas' : 'Borrada la última página · vuelve a ponerla');
+};
 $('#modo').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
   modo = b.dataset.m; localStorage.setItem('escaner-modo', modo);
@@ -1084,7 +1185,7 @@ document.querySelectorAll('#filtros button').forEach((b) => (b.onclick = async (
 }));
 $('#edRecortar').onclick = async () => { ed.recortar = !ed.recortar; if (!ed.recortar) await vistaPrevia(); else actualizarEdicion(); };
 $('#edGirar').onclick = async () => { ed.giro = (ed.giro + 90) % 360; ed.recortar = false; await vistaPrevia(); };
-$('#edCancelar').onclick = () => { ed.tmp = null; pintarRejilla(); mostrar('revision'); };
+$('#edCancelar').onclick = () => $('#edHecho').click(); // «Atrás» guarda lo que hayas cambiado
 $('#edHecho').onclick = async () => {
   const p = ed.p;
   if (ed.recortar) { ed.recortar = false; await vistaPrevia(); }
@@ -1155,7 +1256,7 @@ function pintarInicio() {
 })();
 
 // Para pruebas
-window.__escaner = { buscarLomo, blancura, firma, difFirma, detectarHoja, desenfoque, grises, homografia, enderezar, hacerPDF, procesar, get paginas() { return paginas; } };
+window.__escaner = { recorteBordes, enfocar, buscarLomo, blancura, firma, difFirma, detectarHoja, desenfoque, grises, homografia, enderezar, hacerPDF, procesar, get paginas() { return paginas; } };
 </script>
 </body>
 </html>
