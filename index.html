@@ -123,7 +123,7 @@
   #filtros button { flex: none; padding: 8px 14px; border-radius: 18px; background: var(--panel); font-size: 14px; font-weight: 600; }
   #filtros button.on { background: #fff; color: #000; }
   #edBot { display: flex; justify-content: space-around; padding: 6px 8px calc(var(--sb) + 10px); }
-  #edBot button { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: #ddd; padding: 6px; min-width: 56px; }
+  #edBot button { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: #ddd; padding: 6px 2px; min-width: 50px; }
   #edBot button svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #edBot button.on { color: var(--acc); }
   #edBot button:disabled { opacity: .3; }
@@ -131,7 +131,7 @@
   /* Hoja de exportar */
   #hoja { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: flex-end; z-index: 20; }
   #hoja.on { display: flex; }
-  #hoja .caja { width: 100%; background: var(--panel); border-radius: 18px 18px 0 0; padding: 18px 18px calc(var(--sb) + 18px); display: flex; flex-direction: column; gap: 12px; }
+  #hoja .caja { max-height: 92vh; overflow-y: auto; width: 100%; background: var(--panel); border-radius: 18px 18px 0 0; padding: 18px 18px calc(var(--sb) + 18px); display: flex; flex-direction: column; gap: 12px; }
   #hoja h3 { margin: 0; text-align: center; }
   #hoja label { font-size: 13px; color: var(--sub); }
   #hoja input { width: 100%; font: inherit; color: var(--txt); background: #0f0f12; border: 1px solid var(--line); border-radius: 10px; padding: 12px; -webkit-user-select: text; user-select: text; }
@@ -243,6 +243,7 @@
     <button id="edGirar"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Girar</button>
     <button id="edAntes"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Mover</button>
     <button id="edDespues"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>Mover</button>
+    <button id="edFoto"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Guardar</button>
     <button id="edBorrar" style="color:#ff5a52"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Borrar</button>
   </div>
 </section>
@@ -261,6 +262,9 @@
     <button class="btn pri" id="bGenerar">Crear PDF</button>
     <button class="btn pri" id="bCompartir" hidden>Compartir / Guardar en Archivos</button>
     <button class="btn" id="bVer" hidden>Ver el PDF</button>
+    <label>Guardar las fotos en el móvil (para revisarlas o enseñarlas)</label>
+    <div class="seg" id="segFotos"><button data-v="pagina" class="on">Páginas recortadas</button><button data-v="original">Fotos originales</button></div>
+    <button class="btn" id="bFotos">Guardar fotos</button>
     <button class="btn" id="bCerrarHoja">Cerrar</button>
   </div>
 </div>
@@ -880,7 +884,9 @@ async function cargarImagen(blob) {
   const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode(); return img;
 }
 function lienzo(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
-const aBlob = (c, q = 0.9) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
+// En el iPhone, Safari tiene un límite de memoria para lienzos: se liberan en cuanto no hacen falta
+function soltar(...cs) { for (const c of cs) if (c) { c.width = 0; c.height = 0; } }
+const aBlob = (c, q = 0.9) => new Promise((ok, mal) => c.toBlob((b) => (b && b.size ? ok(b) : mal(new Error('sin memoria para la imagen'))), 'image/jpeg', q));
 
 const MAX_LADO = 2600; // px del lado largo del resultado
 
@@ -999,8 +1005,8 @@ async function procesar(p) {
     const r = giro % 180 ? lienzo(oh, ow) : lienzo(ow, oh), x = r.getContext('2d');
     x.translate(r.width / 2, r.height / 2); x.rotate(giro * Math.PI / 180); x.drawImage(c, -ow / 2, -oh / 2); c = r;
   }
-  p.resultado = await aBlob(c, 0.9); p.w = c.width; p.h = c.height;
-  if (img.close) img.close();
+  try { p.resultado = await aBlob(c, 0.9); p.w = c.width; p.h = c.height; }
+  finally { soltar(c0, c); if (img.close) img.close(); }
 }
 
 /* Cola de procesado en segundo plano (para poder seguir escaneando) */
@@ -1204,7 +1210,7 @@ async function capturar(auto) {
       : [[vw * 0.05, vh * 0.05], [vw * 0.95, vh * 0.05], [vw * 0.95, vh * 0.95], [vw * 0.05, vh * 0.95]];
     firmaUltima = ultimaDet ? ultimaDet.firma : null; quadCaptura = quad; armado = false;
     const sinHoja = !ultimaDet || ultimaDet.parcial;
-    const original = await aBlob(c, 0.85);
+    const original = await aBlob(c, 0.85); soltar(c);
     const t = ultimaDet ? ultimaDet.lomo : 0.5;
     const mid = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     const quads = libro && ultimaDet && !ultimaDet.parcial
@@ -1335,45 +1341,73 @@ async function vistaPrevia() {
 }
 
 /* ---------------- PDF ---------------- */
+// Tamaño de un JPEG leyendo solo su cabecera (sin descomprimirlo: no gasta memoria)
+async function tamJPEG(blob) {
+  const d = new Uint8Array(await blob.slice(0, 262144).arrayBuffer());
+  if (d[0] !== 0xff || d[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < d.length) {
+    if (d[i] !== 0xff) { i++; continue; }
+    const m = d[i + 1], L = (d[i + 2] << 8) | d[i + 3];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: (d[i + 5] << 8) | d[i + 6], w: (d[i + 7] << 8) | d[i + 8] };
+    i += 2 + L;
+  }
+  return null;
+}
+// La imagen de una página lista para el PDF. Si la guardada está estropeada, se vuelve a procesar desde la foto.
+async function imagenPDF(p, calidad) {
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      if (intento || !p.resultado || !p.resultado.size) { await procesar(p); await DB.guardar(p); }
+      if (calidad === 'normal') {
+        const img = await cargarImagen(p.resultado);
+        const k = Math.min(1, 2200 / Math.max(img.width, img.height)), c = lienzo(Math.round(img.width * k), Math.round(img.height * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); if (img.close) img.close();
+        try { return { bytes: await aBlob(c, 0.8), w: c.width, h: c.height }; } finally { soltar(c); }
+      }
+      const t = await tamJPEG(p.resultado);
+      if (t && t.w && t.h) return { bytes: p.resultado, w: t.w, h: t.h };
+    } catch (e) { console.error(e); }
+  }
+  return null;
+}
 async function hacerPDF(lista, { tam, calidad }) {
   const enc = new TextEncoder(), partes = []; let pos = 0; const off = [];
   const pon = (d) => { const b = typeof d === 'string' ? enc.encode(d) : d; partes.push(b); pos += b instanceof Blob ? b.size : b.length; };
   const obj = (n, cuerpo) => { off[n] = pos; pon(`${n} 0 obj\n`); for (const c of [].concat(cuerpo)) pon(c); pon('\nendobj\n'); };
   pon(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a])); // %PDF-1.4
-  const N = lista.length, kids = [];
-  for (let i = 0; i < N; i++) kids.push(`${3 + i * 3} 0 R`);
+  const N = lista.length, kids = [], fallos = [];
   obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
-  obj(2, `<< /Type /Pages /Count ${N} /Kids [${kids.join(' ')}] >>`);
   const A4 = [595.28, 841.89];
+  let n = 3;
   for (let i = 0; i < N; i++) {
-    const p = lista[i];
-    let img = await cargarImagen(p.resultado), w = img.width, h = img.height, bytes;
-    if (calidad === 'normal') {
-      const k = Math.min(1, 2200 / Math.max(w, h)); const c = lienzo(Math.round(w * k), Math.round(h * k));
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); w = c.width; h = c.height;
-      bytes = await aBlob(c, 0.8);
-    } else bytes = p.resultado;
-    if (img.close) img.close();
+    $('#pdfInfo').textContent = `Preparando página ${i + 1} de ${N}…`;
+    await sleep(0);
+    const im = await imagenPDF(lista[i], calidad);
+    if (!im) { fallos.push(i + 1); continue; }
+    const { bytes, w, h } = im;
     let pw, ph, x = 0, y = 0, dw, dh;
     if (tam === 'a4') {
       [pw, ph] = w > h ? [A4[1], A4[0]] : A4;
-      const m = 0; const s = Math.min((pw - m * 2) / w, (ph - m * 2) / h);
+      const s = Math.min(pw / w, ph / h);
       dw = w * s; dh = h * s; x = (pw - dw) / 2; y = (ph - dh) / 2;
     } else { pw = 595.28; ph = pw * h / w; dw = pw; dh = ph; }
     const f = (v) => v.toFixed(2);
-    const nP = 3 + i * 3, nC = nP + 1, nI = nP + 2;
+    const nP = n, nC = n + 1, nI = n + 2; n += 3; kids.push(`${nP} 0 R`);
     obj(nP, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(pw)} ${f(ph)}] /Resources << /XObject << /Im0 ${nI} 0 R >> >> /Contents ${nC} 0 R >>`);
     const cs = `q ${f(dw)} 0 0 ${f(dh)} ${f(x)} ${f(y)} cm /Im0 Do Q`;
     obj(nC, [`<< /Length ${cs.length} >>\nstream\n`, cs, '\nendstream']);
     obj(nI, [`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.size} >>\nstream\n`, bytes, '\nendstream']);
-    $('#pdfInfo').textContent = `Preparando página ${i + 1} de ${N}…`;
-    await sleep(0);
   }
-  const total = 3 + N * 3, xref = pos;
+  if (!kids.length) throw new Error('ninguna página se ha podido leer');
+  obj(2, `<< /Type /Pages /Count ${kids.length} /Kids [${kids.join(' ')}] >>`);
+  const total = n, xref = pos;
   let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
-  for (let n = 1; n < total; n++) x += String(off[n]).padStart(10, '0') + ' 00000 n \n';
+  for (let k = 1; k < total; k++) x += String(off[k]).padStart(10, '0') + ' 00000 n \n';
   pon(x + `trailer\n<< /Size ${total} /Root 1 0 R /Info << /Producer (Escaner) >> >>\nstartxref\n${xref}\n%%EOF\n`);
-  return new Blob(partes, { type: 'application/pdf' });
+  const pdf = new Blob(partes, { type: 'application/pdf' });
+  pdf.fallos = fallos;
+  return pdf;
 }
 
 let pdfArchivo = null, pdfUrl = null;
@@ -1381,6 +1415,7 @@ function abrirHoja() {
   const d = new Date(), z = (n) => String(n).padStart(2, '0');
   $('#nombre').value = `Escaneo ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}`;
   $('#bGenerar').hidden = false; $('#bCompartir').hidden = true; $('#bVer').hidden = true; $('#pdfInfo').textContent = '';
+  fotosDesde = 0; $('#bFotos').textContent = textoFotos();
   $('#hoja').classList.add('on');
 }
 function segmento(id) {
@@ -1589,10 +1624,15 @@ $('#bGenerar').onclick = async () => {
     const nombre = ($('#nombre').value.trim() || 'Escaneo').replace(/[\\/:*?"<>|]+/g, '-') + '.pdf';
     pdfArchivo = new File([blob], nombre, { type: 'application/pdf' });
     if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = URL.createObjectURL(pdfArchivo);
-    const mb = blob.size / 1048576;
-    $('#pdfInfo').textContent = `${paginas.length} ${paginas.length === 1 ? 'página' : 'páginas'} · ${mb < 1 ? Math.round(blob.size / 1024) + ' KB' : mb.toFixed(1) + ' MB'}`;
+    const mb = blob.size / 1048576, hechas = paginas.length - blob.fallos.length;
+    $('#pdfInfo').textContent = `${hechas} ${hechas === 1 ? 'página' : 'páginas'} · ${mb < 1 ? Math.round(blob.size / 1024) + ' KB' : mb.toFixed(1) + ' MB'}`
+      + (blob.fallos.length ? ` · faltan ${blob.fallos.length} que no se han podido leer (${blob.fallos.slice(0, 8).join(', ')}${blob.fallos.length > 8 ? '…' : ''})` : '')
+      + (mb > 80 ? ' · es muy grande: si no se deja compartir, usa calidad Normal' : '');
     $('#bGenerar').hidden = true; $('#bCompartir').hidden = false; $('#bVer').hidden = false;
-  } catch (e) { console.error(e); $('#pdfInfo').textContent = 'No se ha podido crear el PDF'; }
+  } catch (e) {
+    console.error(e);
+    $('#pdfInfo').textContent = 'No se ha podido crear el PDF (' + (e && e.message || e) + ')' + (valCal() === 'alta' ? '. Prueba con calidad Normal.' : '');
+  }
   $('#bGenerar').disabled = false;
 };
 $('#bCompartir').onclick = async () => {
@@ -1605,6 +1645,52 @@ $('#bCompartir').onclick = async () => {
   }
 };
 $('#bVer').onclick = () => { if (pdfUrl) window.open(pdfUrl, '_blank'); };
+
+/* Guardar las fotos en el móvil: con el menú Compartir de iOS → «Guardar imágenes» (van a Fotos).
+   De 20 en 20 para que el menú no se atasque. */
+let fotosDesde = 0;
+const LOTE_FOTOS = 20;
+function textoFotos() {
+  const n = paginas.length;
+  if (n <= LOTE_FOTOS) return `Guardar ${n === 1 ? 'la foto' : 'las ' + n + ' fotos'}`;
+  return `Guardar fotos ${fotosDesde + 1}–${Math.min(n, fotosDesde + LOTE_FOTOS)} de ${n}`;
+}
+function archivoFoto(p, num, tipo) {
+  const blob = tipo === 'original' || !p.resultado ? p.original : p.resultado;
+  return new File([blob], `pagina-${String(num).padStart(3, '0')}${tipo === 'original' || !p.resultado ? '-original' : ''}.jpg`, { type: 'image/jpeg' });
+}
+async function guardarFotos(files) {
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files }); return true; }
+    catch (e) { if (e.name !== 'AbortError') toast('No se han podido compartir las fotos'); return false; }
+  }
+  for (const f of files) { // sin menú Compartir: descargarlas una a una
+    const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name;
+    document.body.append(a); a.click(); a.remove(); await sleep(400); URL.revokeObjectURL(u);
+  }
+  return true;
+}
+$('#segFotos').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  $('#segFotos').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  fotosDesde = 0; $('#bFotos').textContent = textoFotos();
+});
+$('#bFotos').onclick = async () => {
+  ordenar(); if (!paginas.length) return;
+  if (fotosDesde >= paginas.length) fotosDesde = 0;
+  const tipo = $('#segFotos .on').dataset.v;
+  const files = paginas.slice(fotosDesde, fotosDesde + LOTE_FOTOS).map((p, i) => archivoFoto(p, fotosDesde + i + 1, tipo));
+  if (!(await guardarFotos(files))) return;
+  fotosDesde += LOTE_FOTOS;
+  if (fotosDesde >= paginas.length) { fotosDesde = 0; toast('Fotos guardadas ✓'); }
+  $('#bFotos').textContent = textoFotos();
+};
+// Desde la edición de una página: la foto original y la página recortada
+$('#edFoto').onclick = () => {
+  const p = ed.p, num = paginas.indexOf(p) + 1;
+  const files = [archivoFoto(p, num, 'original')]; if (p.resultado) files.push(archivoFoto(p, num, 'pagina'));
+  guardarFotos(files);
+};
 
 // Si la app pasa a segundo plano, soltar la cámara
 document.addEventListener('visibilitychange', () => {
