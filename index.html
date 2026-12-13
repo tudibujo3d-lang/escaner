@@ -1080,7 +1080,7 @@ function cerrarCamara() {
   stream = null; pista = null;
   try { wakeLock?.release(); } catch {} wakeLock = null;
 }
-function reiniciarDeteccion() { firmaPrev = null; recientes.length = 0; recientesParcial.length = 0; previoDet = null; historialNit.length = 0; ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
+function reiniciarDeteccion() { firmaPrev = null; recientes.length = 0; recientesLomo.length = 0; recientesParcial.length = 0; previoDet = null; historialNit.length = 0; ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
 
 // Coordenadas de vídeo → pantalla (object-fit: cover)
 function mapa() {
@@ -1090,7 +1090,7 @@ function mapa() {
 }
 
 let tUltDet = 0, previoDet = null, firmaPrev = null;
-const recientesParcial = [], recientes = []; // últimas detecciones: se usa la mediana de cada esquina (quita temblores)
+const recientesParcial = [], recientes = [], recientesLomo = []; let altoPrev = null; // últimas detecciones: se usa la mediana de cada esquina (quita temblores)
 const historialNit = [];
 const cNit = lienzo(1, 1), xNit = cNit.getContext('2d', { willReadFrequently: true });
 /* Nitidez = energía del laplaciano en el centro de la hoja, a resolución media */
@@ -1144,15 +1144,23 @@ function cuadro(t) {
     firmaPrev = f;
     // Modo libro: las dos páginas abiertas forman un rectángulo y la espiral siempre cruza su lado LARGO.
     // Si el dossier sale girado (más alto que ancho), las páginas quedan arriba y abajo.
-    const rq = r.quad, alto = dist(rq[0], rq[3]) + dist(rq[1], rq[2]) > dist(rq[0], rq[1]) + dist(rq[3], rq[2]);
-    const lomo = !libro ? 0.5 : alto ? buscarLomo(g, w, h, [rq[1], rq[2], rq[3], rq[0]]) : r.lomo != null ? r.lomo : buscarLomo(g, w, h, rq);
+    // La línea de corte se busca sobre el contorno ya estabilizado (no sobre el de este fotograma, que puede
+    // ser un mal fotograma) y se queda con la mediana de las últimas veces: así no salta ni se va de la espiral.
+    const kq = quad.map(([x, y]) => [x * k, y * k]), alto = dist(kq[0], kq[3]) + dist(kq[1], kq[2]) > dist(kq[0], kq[1]) + dist(kq[3], kq[2]);
+    let lomo = 0.5;
+    if (libro) {
+      if (alto !== altoPrev) { recientesLomo.length = 0; altoPrev = alto; }
+      recientesLomo.push(alto ? buscarLomo(g, w, h, [kq[1], kq[2], kq[3], kq[0]]) : buscarLomo(g, w, h, kq));
+      if (recientesLomo.length > 5) recientesLomo.shift();
+      lomo = med(recientesLomo);
+    }
     ultimaDet = { quad, parcial, firma: f, lomo, alto };
     // ¿se puede volver a disparar? (has cambiado de hoja o la has movido mucho)
     // (al pasar la página la mano tapa la hoja: la detección se pierde o se mueve)
     if (!armado && (mov > 0.05 || difFirma(f, firmaUltima) > UMBRAL_NUEVA)) { armado = true; historialNit.length = 0; estableDesde = ahora; }
   } else {
     if (!perdidoDesde) perdidoDesde = ahora;
-    if (ahora - perdidoDesde > 250) { ultimo = null; suave = null; ultimaDet = null; estableDesde = ahora; recientes.length = 0; recientesParcial.length = 0; }
+    if (ahora - perdidoDesde > 250) { ultimo = null; suave = null; ultimaDet = null; estableDesde = ahora; recientes.length = 0; recientesParcial.length = 0; recientesLomo.length = 0; }
     if (ahora - perdidoDesde > 200) armado = true;
   }
   // Estado + disparo automático
@@ -1195,7 +1203,7 @@ function dibujar() {
   cx.lineWidth = 3; cx.strokeStyle = `rgb(${color})`; cx.lineJoin = 'round'; cx.stroke();
   for (const [x, y] of P) { cx.beginPath(); cx.arc(x, y, 6, 0, 7); cx.fillStyle = `rgb(${color})`; cx.fill(); }
   // modo libro: dónde se van a separar las dos páginas
-  if (libro && listo) {
+  if (libro && ultimaDet) {
     const t = ultimaDet.lomo, L = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     const [a, b] = ultimaDet.alto ? [L(P[0], P[3]), L(P[1], P[2])] : [L(P[0], P[1]), L(P[3], P[2])];
     cx.setLineDash([10, 7]); cx.lineWidth = 3; cx.strokeStyle = '#ffd60a';
