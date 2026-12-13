@@ -96,6 +96,7 @@
   #revBot .btn { flex: 1; }
   .vacio { grid-column: 1 / -1; color: var(--sub); text-align: center; margin-top: 40px; }
   /* Dudosas */
+  #bVuelta { margin: 10px 14px 0; padding: 10px 14px; border-radius: 12px; background: #1d2433; color: #9cc1ff; font-weight: 600; text-align: left; border: 1px solid #2f3d5a; min-height: 44px; font-size: 14px; }
   #bDudosas { margin: 10px 14px 0; padding: 12px 14px; border-radius: 12px; background: #3a2a00; color: #ffcf5a; font-weight: 700; text-align: left; border: 1px solid #6b4f00; min-height: 44px; }
   .pag em { position: absolute; right: 6px; top: 6px; background: #ffb400; color: #000; border-radius: 9px; font-size: 12px; font-style: normal; font-weight: 700; padding: 1px 8px; }
   #dudosas { background: #000; }
@@ -196,6 +197,7 @@
     <button class="btn" id="bBorrarTodo" style="padding:8px 12px;font-size:14px;color:#ff6a62">Borrar todo</button>
   </div>
   <button id="bDudosas" hidden></button>
+  <button id="bVuelta" hidden>↻ ¿Las páginas del libro salen al revés? Toca aquí para darles la vuelta</button>
   <div id="rejilla"></div>
   <div id="revBot">
     <button class="btn" id="bMas">Seguir escaneando</button>
@@ -609,7 +611,10 @@ function detectarHoja(g, w, h, libro, previo, bruto) {
    de debajo, se busca hacia dentro el borde de verdad de la hoja y se mueve ese lado. */
 function quitarEspiral(g, w, h, q, umbral, bruto) {
   q = q.map((p) => p.slice());
+  // la espiral de un dossier va siempre por un lado LARGO de la hoja (si no, el título de arriba parece una espiral)
+  const largo0 = dist(q[0], q[1]) + dist(q[2], q[3]) >= dist(q[1], q[2]) + dist(q[3], q[0]);
   for (let k = 0; k < 4; k++) {
+    if ((k % 2 === 0) !== largo0) continue;
     const a = q[k], b = q[(k + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
     // ancho de la hoja en esa dirección
@@ -1137,7 +1142,11 @@ function cuadro(t) {
     // el contenido también tiene que estar quieto (la mano pasando la página cambia lo que se ve)
     if (difFirma(f, firmaPrev) > 0.15) { estableDesde = ahora; historialNit.length = 0; }
     firmaPrev = f;
-    ultimaDet = { quad, parcial, firma: f, lomo: !libro ? 0.5 : r.lomo != null ? r.lomo : buscarLomo(g, w, h, r.quad) };
+    // Modo libro: las dos páginas abiertas forman un rectángulo y la espiral siempre cruza su lado LARGO.
+    // Si el dossier sale girado (más alto que ancho), las páginas quedan arriba y abajo.
+    const rq = r.quad, alto = dist(rq[0], rq[3]) + dist(rq[1], rq[2]) > dist(rq[0], rq[1]) + dist(rq[3], rq[2]);
+    const lomo = !libro ? 0.5 : alto ? buscarLomo(g, w, h, [rq[1], rq[2], rq[3], rq[0]]) : r.lomo != null ? r.lomo : buscarLomo(g, w, h, rq);
+    ultimaDet = { quad, parcial, firma: f, lomo, alto };
     // ¿se puede volver a disparar? (has cambiado de hoja o la has movido mucho)
     // (al pasar la página la mano tapa la hoja: la detección se pierde o se mueve)
     if (!armado && (mov > 0.05 || difFirma(f, firmaUltima) > UMBRAL_NUEVA)) { armado = true; historialNit.length = 0; estableDesde = ahora; }
@@ -1185,6 +1194,13 @@ function dibujar() {
   cx.fillStyle = `rgba(${color},.22)`; cx.fill();
   cx.lineWidth = 3; cx.strokeStyle = `rgb(${color})`; cx.lineJoin = 'round'; cx.stroke();
   for (const [x, y] of P) { cx.beginPath(); cx.arc(x, y, 6, 0, 7); cx.fillStyle = `rgb(${color})`; cx.fill(); }
+  // modo libro: dónde se van a separar las dos páginas
+  if (libro && listo) {
+    const t = ultimaDet.lomo, L = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const [a, b] = ultimaDet.alto ? [L(P[0], P[3]), L(P[1], P[2])] : [L(P[0], P[1]), L(P[3], P[2])];
+    cx.setLineDash([10, 7]); cx.lineWidth = 3; cx.strokeStyle = '#ffd60a';
+    cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); cx.setLineDash([]);
+  }
 }
 
 let audio = null;
@@ -1197,6 +1213,8 @@ function sonido() {
   } catch {}
 }
 
+// Dossier girado en modo libro: hacia qué lado se giran las páginas (se cambia con «Darles la vuelta»)
+const giroLibro = () => (localStorage.getItem('escaner-giro-libro') === '90' ? 90 : 270);
 async function capturar(auto) {
   if (capturando || !video.videoWidth) return;
   capturando = true;
@@ -1211,16 +1229,23 @@ async function capturar(auto) {
     firmaUltima = ultimaDet ? ultimaDet.firma : null; quadCaptura = quad; armado = false;
     const sinHoja = !ultimaDet || ultimaDet.parcial;
     const original = await aBlob(c, 0.85); soltar(c);
-    const t = ultimaDet ? ultimaDet.lomo : 0.5;
+    const t = ultimaDet ? ultimaDet.lomo : 0.5, alto = !!(ultimaDet && ultimaDet.alto);
     const mid = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    const quads = libro && ultimaDet && !ultimaDet.parcial
-      ? [[quad[0], mid(quad[0], quad[1]), mid(quad[3], quad[2]), quad[3]], [mid(quad[0], quad[1]), quad[1], quad[2], mid(quad[3], quad[2])]]
-      : [quad];
+    let quads = [quad], giro = 0;
+    if (libro && ultimaDet && !ultimaDet.parcial) {
+      if (!alto) quads = [[quad[0], mid(quad[0], quad[1]), mid(quad[3], quad[2]), quad[3]], [mid(quad[0], quad[1]), quad[1], quad[2], mid(quad[3], quad[2])]];
+      else {
+        // páginas arriba y abajo: se giran para que el texto quede derecho, y se ordenan
+        const arriba = [quad[0], quad[1], mid(quad[1], quad[2]), mid(quad[0], quad[3])], abajo = [mid(quad[0], quad[3]), mid(quad[1], quad[2]), quad[2], quad[3]];
+        giro = giroLibro();
+        quads = giro === 270 ? [arriba, abajo] : [abajo, arriba];
+      }
+    }
     const toma = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
     for (const q of quads) {
       const p = {
         id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), toma,
-        orden: paginas.length, quad: q, filtro: localStorage.getItem('escaner-filtro') || 'mejorado', giro: 0, original, sinHoja,
+        orden: paginas.length, quad: q, filtro: localStorage.getItem('escaner-filtro') || 'mejorado', giro, original, sinHoja, libroAlto: quads.length > 1 && alto,
       };
       paginas.push(p); await DB.guardar(p);
       encolar(p);
@@ -1243,6 +1268,7 @@ function refrescarMiniatura() {
 /* ---------------- Revisión ---------------- */
 function pintarRejilla() {
   pintarAvisoDudas();
+  $('#bVuelta').hidden = !paginas.some((p) => p.libroAlto);
   $('#revTitulo').textContent = paginas.length === 1 ? '1 página' : `${paginas.length} páginas`;
   const r = $('#rejilla'); r.innerHTML = '';
   if (!paginas.length) { r.innerHTML = '<div class="vacio">No hay páginas. Pulsa «+ Añadir».</div>'; }
@@ -1645,6 +1671,23 @@ $('#bCompartir').onclick = async () => {
   }
 };
 $('#bVer').onclick = () => { if (pdfUrl) window.open(pdfUrl, '_blank'); };
+
+// Libro girado: si las páginas salen cabeza abajo, se giran 180° todas, se cambia el orden de cada pareja
+// y las siguientes fotos ya salen bien.
+$('#bVuelta').onclick = async () => {
+  if (!(await confirmar('¿Dar la vuelta a todas las páginas del libro (girarlas 180° y cambiar el orden de cada pareja)? Las siguientes fotos ya saldrán así.'))) return;
+  localStorage.setItem('escaner-giro-libro', giroLibro() === 270 ? '90' : '270');
+  ordenar();
+  const tomas = new Map();
+  for (const p of paginas) if (p.libroAlto) { if (!tomas.has(p.toma)) tomas.set(p.toma, []); tomas.get(p.toma).push(p); }
+  for (const par of tomas.values()) {
+    for (const p of par) p.giro = ((p.giro || 0) + 180) % 360;
+    if (par.length === 2) { const o = par[0].orden; par[0].orden = par[1].orden; par[1].orden = o; }
+  }
+  ordenar(); await guardarOrden();
+  for (const par of tomas.values()) for (const p of par) { p.resultado = null; if (p.url) URL.revokeObjectURL(p.url); p.url = null; encolar(p); }
+  pintarRejilla(); toast('Dándoles la vuelta…');
+};
 
 /* Guardar las fotos en el móvil: con el menú Compartir de iOS → «Guardar imágenes» (van a Fotos).
    De 20 en 20 para que el menú no se atasque. */

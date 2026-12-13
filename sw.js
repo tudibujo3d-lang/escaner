@@ -1,5 +1,5 @@
 // Permite abrir el escáner sin conexión. Primero intenta la red (para tener siempre la última versión).
-const CACHE = 'escaner-v1';
+const CACHE = 'escaner-v4';
 const ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icono-180.png', './icono-192.png', './icono-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARCHIVOS))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
