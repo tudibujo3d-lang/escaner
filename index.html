@@ -95,6 +95,21 @@
   #revBot { display: flex; gap: 10px; padding: 12px 14px calc(var(--sb) + 12px); border-top: 1px solid var(--line); }
   #revBot .btn { flex: 1; }
   .vacio { grid-column: 1 / -1; color: var(--sub); text-align: center; margin-top: 40px; }
+  /* Dudosas */
+  #bDudosas { margin: 10px 14px 0; padding: 12px 14px; border-radius: 12px; background: #3a2a00; color: #ffcf5a; font-weight: 700; text-align: left; border: 1px solid #6b4f00; min-height: 44px; }
+  .pag em { position: absolute; right: 6px; top: 6px; background: #ffb400; color: #000; border-radius: 9px; font-size: 12px; font-style: normal; font-weight: 700; padding: 1px 8px; }
+  #dudosas { background: #000; }
+  #dudosas .bar { padding-top: calc(var(--st) + 10px); }
+  #duCuerpo { flex: 1; overflow-y: auto; padding: 4px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+  #duFotos { flex: 1; display: flex; gap: 10px; min-height: 0; justify-content: center; align-items: flex-start; }
+  #duFotos figure { margin: 0; flex: 1; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+  #duFotos img { max-width: 100%; max-height: 52vh; object-fit: contain; border-radius: 6px; background: #222; }
+  #duFotos figcaption { font-size: 13px; color: #aaa; }
+  #duMotivo { margin: 0; padding: 10px 14px 10px 30px; background: #3a2a00; color: #ffcf5a; border-radius: 12px; font-size: 15px; }
+  #duBot { display: flex; gap: 10px; padding: 0 14px; }
+  #duBot .btn { flex: 1; font-size: 17px; padding: 15px; }
+  #duBorrar { background: #e5362d !important; color: #fff; }
+  #duTodas { margin: 8px 14px calc(var(--sb) + 12px); padding: 10px; color: #ff8a84; font-size: 14px; min-height: 44px; }
 
   /* Edición */
   #edicion { background: #000; }
@@ -180,11 +195,33 @@
     <h2 id="revTitulo">Páginas</h2>
     <button class="btn" id="bBorrarTodo" style="padding:8px 12px;font-size:14px;color:#ff6a62">Borrar todo</button>
   </div>
+  <button id="bDudosas" hidden></button>
   <div id="rejilla"></div>
   <div id="revBot">
     <button class="btn" id="bMas">Seguir escaneando</button>
     <button class="btn pri" id="bPdf">Crear PDF</button>
   </div>
+</section>
+
+<!-- ============ DUDOSAS ============ -->
+<section id="dudosas" class="screen">
+  <div class="bar">
+    <button class="btn" id="duAtras" style="padding:8px 12px;font-size:14px">‹ Atrás</button>
+    <h2 id="duTitulo">Dudosa</h2>
+    <span style="min-width:76px"></span>
+  </div>
+  <div id="duCuerpo">
+    <div id="duFotos">
+      <figure><img id="duFoto" alt="Página dudosa"><figcaption id="duPag"></figcaption></figure>
+      <figure id="duOtraCaja" hidden><img id="duOtra" alt="Página anterior"><figcaption id="duOtraTxt"></figcaption></figure>
+    </div>
+    <ul id="duMotivo"></ul>
+  </div>
+  <div id="duBot">
+    <button class="btn" id="duBorrar">Borrar</button>
+    <button class="btn pri" id="duMantener">Mantener</button>
+  </div>
+  <button id="duTodas"></button>
 </section>
 
 <!-- ============ EDICIÓN ============ -->
@@ -276,7 +313,7 @@ const DB = {
   },
   todas() { return this.tx('readonly', (st) => st.getAll()); },
   guardar(p) {
-    const { url, procesando, ...datos } = p; // no se guardan cosas temporales
+    const { url, procesando, dudas, duplicadaDe, ...datos } = p; // no se guardan cosas temporales
     return this.tx('readwrite', (st) => st.put(datos));
   },
   borrar(id) { return this.tx('readwrite', (st) => st.delete(id)); },
@@ -382,11 +419,23 @@ function grises(rgba, n) {
   for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
   return g;
 }
-// «Blancura»: el canal más bajo de R, G y B. El papel blanco da alto; la madera, la piel
-// o cualquier fondo con color dan bajo aunque sean claros.
+// «Blancura»: el canal más bajo de R, G y B, después de corregir el color de la luz
+// (con luz cálida el papel sale amarillo; se toma lo más claro de la imagen como «blanco»).
+// El papel blanco da alto; la madera, la piel o cualquier fondo con color dan bajo.
 function blancura(rgba, n) {
+  const hist = new Uint32Array(766);
+  for (let j = 0; j < n * 4; j += 16) hist[rgba[j] + rgba[j + 1] + rgba[j + 2]]++;
+  let tot = 0; for (const v of hist) tot += v;
+  let lim = 765, acc = 0; while (lim > 0 && acc + hist[lim] < tot * 0.04) acc += hist[lim--];
+  let sr = 0, sg = 0, sb = 0, c = 0;
+  for (let j = 0; j < n * 4; j += 16) if (rgba[j] + rgba[j + 1] + rgba[j + 2] >= lim) { sr += rgba[j]; sg += rgba[j + 1]; sb += rgba[j + 2]; c++; }
+  let kr = 1, kg = 1, kb = 1;
+  if (c) {
+    sr /= c; sg /= c; sb /= c; const m = Math.max(sr, sg, sb);
+    kr = Math.min(1.7, m / Math.max(1, sr)); kg = Math.min(1.7, m / Math.max(1, sg)); kb = Math.min(1.7, m / Math.max(1, sb));
+  }
   const g = new Uint8ClampedArray(n);
-  for (let i = 0, j = 0; i < n; i++, j += 4) { const r = rgba[j], gg = rgba[j + 1], b = rgba[j + 2]; g[i] = r < gg ? (r < b ? r : b) : (gg < b ? gg : b); }
+  for (let i = 0, j = 0; i < n; i++, j += 4) { const r = rgba[j] * kr, gg = rgba[j + 1] * kg, b = rgba[j + 2] * kb; g[i] = r < gg ? (r < b ? r : b) : (gg < b ? gg : b); }
   return g;
 }
 function desenfoque(src, w, h, r) { // caja separable
@@ -420,37 +469,223 @@ function otsu(g) {
   }
   return t;
 }
-
-/* Detecta la hoja en una imagen pequeña (gris desenfocado). Devuelve {quad, parcial} o null */
-function detectarHoja(g, w, h, libro) {
-  // Si la hoja sale pegada a otra cosa (p. ej. la página de al lado por la espiral),
-  // se reintenta «adelgazando» más la mancha para separarlas.
-  let primera = null;
-  for (const R of [2, 4, 6]) {
-    const r = detectarHojaR(g, w, h, libro, R);
-    if (r && !r.parcial) return r;
-    primera ||= r;
-  }
-  return primera;
+// valor con interpolación bilineal (fuera de la imagen: -1)
+function muestra(g, w, h, x, y) {
+  if (x < 0 || y < 0 || x > w - 1.001 || y > h - 1.001) return -1;
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * w + x0;
+  return (g[i] * (1 - fx) + g[i + 1] * fx) * (1 - fy) + (g[i + w] * (1 - fx) + g[i + w + 1] * fx) * fy;
 }
-function detectarHojaR(g, w, h, libro, R) {
-  const n = w * h;
-  const t = otsu(g);
-  // Contraste mínimo entre hoja y fondo
+/* Qué tal encaja un cuadrilátero con bordes reales: en cada lado, ¿dentro es más blanco que fuera? */
+function puntuarBordes(g, w, h, q, umbral) {
+  const d = Math.max(2, Math.round(Math.max(w, h) / 120));
+  let tot = 0, lados = 0, minimo = 1;
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L; // normal hacia fuera
+    let ok = 0, val = 0;
+    for (let i = 0; i < 24; i++) {
+      const t = 0.1 + 0.8 * (i + 0.5) / 24, px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+      const fuera = muestra(g, w, h, px + nx * d, py + ny * d), dentro = muestra(g, w, h, px - nx * d, py - ny * d);
+      if (fuera < 0 || dentro < 0) continue;
+      val++; if (dentro - fuera > umbral) ok++;
+    }
+    if (val >= 8) { tot += ok / val; lados++; minimo = Math.min(minimo, ok / val); }
+  }
+  puntuarBordes.minimo = minimo;
+  return lados >= 2 ? tot / lados : 0;
+}
+/* Ajuste fino: cada lado se coloca sobre el borde real más cercano (salto de blanco a oscuro). */
+function ajustarBordes(g, w, h, q, umbral) {
+  const S = Math.max(3, Math.round(Math.max(w, h) * 0.03)), lineas = [];
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L, pts = [];
+    for (let i = 0; i < 40; i++) {
+      const t = 0.06 + 0.88 * i / 39, px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+      let mejor = umbral * 0.8, ms = null;
+      for (let s = -S; s <= S; s += 0.5) {
+        const cx = px + nx * s, cy = py + ny * s;
+        const di = muestra(g, w, h, cx - nx * 1.5, cy - ny * 1.5), fu = muestra(g, w, h, cx + nx * 1.5, cy + ny * 1.5);
+        if (di < 0 || fu < 0) continue;
+        if (di - fu > mejor) { mejor = di - fu; ms = s; }
+      }
+      if (ms !== null) pts.push([px + nx * ms, py + ny * ms]);
+    }
+    lineas.push(pts.length >= 12 ? ajustarRecta(pts) : null);
+    if (!lineas[k]) lineas[k] = { p: a, d: [(b[0] - a[0]) / L, (b[1] - a[1]) / L] };
+  }
+  const nq = [];
+  for (let k = 0; k < 4; k++) {
+    const A = lineas[(k + 3) % 4], B = lineas[k];
+    const den = A.d[0] * B.d[1] - A.d[1] * B.d[0];
+    if (Math.abs(den) < 1e-6) return q;
+    const t = ((B.p[0] - A.p[0]) * B.d[1] - (B.p[1] - A.p[1]) * B.d[0]) / den;
+    nq.push([A.p[0] + A.d[0] * t, A.p[1] + A.d[1] * t]);
+  }
+  const diag = Math.hypot(w, h);
+  for (let k = 0; k < 4; k++) if (dist(nq[k], q[k]) > diag * 0.05) return q;
+  return nq;
+}
+function ajustarRecta(pts) { // mínimos cuadrados totales, quitando los puntos que se salen
+  let usa = pts;
+  for (let it = 0; it < 3; it++) {
+    let mx = 0, my = 0; for (const p of usa) { mx += p[0]; my += p[1]; } mx /= usa.length; my /= usa.length;
+    let sxx = 0, sxy = 0, syy = 0; for (const p of usa) { const x = p[0] - mx, y = p[1] - my; sxx += x * x; sxy += x * y; syy += y * y; }
+    const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), d = [Math.cos(ang), Math.sin(ang)];
+    const r = { p: [mx, my], d };
+    if (it === 2) return r;
+    const res = usa.map((p) => Math.abs((p[0] - mx) * d[1] - (p[1] - my) * d[0]));
+    const orden = res.slice().sort((a, b) => a - b), lim = Math.max(1, orden[orden.length >> 1] * 2.5);
+    const sig = usa.filter((p, i) => res[i] <= lim);
+    if (sig.length < 8) return r;
+    usa = sig;
+  }
+}
+
+/* Detecta la hoja en una imagen pequeña («blancura» desenfocada). Devuelve {quad, parcial, lomo} o null.
+   Prueba varios umbrales y grosores, y se queda con el cuadrilátero que mejor encaja con bordes reales. */
+function detectarHoja(g, w, h, libro, previo, bruto) {
+  const n = w * h, t0 = otsu(g);
   let lo = 0, hi = 0, nlo = 0, nhi = 0;
-  for (let i = 0; i < n; i += 3) { if (g[i] > t) { hi += g[i]; nhi++; } else { lo += g[i]; nlo++; } }
-  if (!nhi || !nlo || hi / nhi - lo / nlo < 25) return null;
-  // Binarizar + erosión 5x5 (separa la hoja de otros objetos claros)
-  const bin = new Uint8Array(n); for (let i = 0; i < n; i++) bin[i] = g[i] > t ? 1 : 0;
+  for (let i = 0; i < n; i += 3) { if (g[i] > t0) { hi += g[i]; nhi++; } else { lo += g[i]; nlo++; } }
+  if (!nhi || !nlo) return null;
+  lo /= nlo; hi /= nhi;
+  if (hi - lo < 22) return null;
+  const umbralBorde = Math.max(10, (hi - lo) * 0.22);
+  const ts = [t0, Math.round(lo + (hi - lo) * 0.3), Math.round(lo + (hi - lo) * 0.7)];
+  const combos = [];
+  for (const t of ts) for (const R of [2, 4, 6]) combos.push([t, R]);
+  const diag = Math.hypot(w, h), cerca = (q, lim) => previo && Math.max(...q.map((p, i) => dist(p, previo[i]))) < diag * lim;
+  let mejor = null, binT = -1, ii = null;
+  const todos = [];
+  for (const [t, R] of combos) {
+    if (t !== binT) { ii = integral(g, w, h, t); binT = t; }
+    for (const c of candidatos(ii, w, h, libro, R)) {
+      const borde = puntuarBordes(g, w, h, c.quad, umbralBorde);
+      c.minimo = puntuarBordes.minimo;
+      c.puntos = borde * Math.min(1, c.relleno / 0.97) * (libro ? Math.sqrt(c.area / n) : 1);
+      c.borde = borde; c.params = [t, R];
+      if (cerca(ordenarEsquinas(c.quad), 0.03)) c.puntos *= 1.12; // lo de antes gana si está igual de bien (evita saltos)
+      if (borde >= 0.45) todos.push(c);
+      if (!mejor || c.puntos > mejor.puntos) mejor = c;
+    }
+    // cuando ya hay una hoja clarísima no hace falta probar más (ahorra batería)
+    if (R === 6 && mejor && mejor.borde >= 0.92 && mejor.minimo >= 0.8 && mejor.relleno > 0.95) break;
+  }
+  if (!mejor || mejor.borde < 0.45) return null;
+  // Hoja suelta: si dentro del mejor hay otro rectángulo con bordes claros por los 4 lados,
+  // el grande lleva pegado algo de fuera (la espiral, el canto de las hojas de debajo…).
+  if (!libro) {
+    let dentro = null;
+    for (const c of todos) {
+      if (c === mejor || c.minimo < 0.6 || c.area > mejor.area * 0.93 || c.area < mejor.area * 0.6) continue;
+      if (!c.quad.every((p) => dentroDe(mejor.quad, p, 3))) continue;
+      if (!dentro || c.area < dentro.area) dentro = c;
+    }
+    if (dentro) mejor = dentro;
+  }
+  let quad = ordenarEsquinas(ajustarBordes(g, w, h, libro ? mejor.quad : quitarEspiral(g, w, h, mejor.quad, umbralBorde, bruto), umbralBorde));
+  if (!libro && previo && !cerca(quad, 0.012)) {
+    const sin = ordenarEsquinas(ajustarBordes(g, w, h, mejor.quad, umbralBorde));
+    if (cerca(sin, 0.012)) quad = sin;
+  }
+  const m = 2.5;
+  const parcial = quad.some(([x, y]) => x < m || y < m || x > w - 1 - m || y > h - 1 - m);
+  quad = quad.map(([x, y]) => [Math.min(w, Math.max(0, x)), Math.min(h, Math.max(0, y))]);
+  let lomo = null;
+  if (mejor.hueco.length > h * 0.1) {
+    const Hi = homografia(quad, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    const us = mejor.hueco.map(([x, y]) => (Hi[0] * x + Hi[1] * y + Hi[2]) / (Hi[6] * x + Hi[7] * y + 1)).sort((a, b) => a - b);
+    const u = us[us.length >> 1];
+    if (u > 0.25 && u < 0.75) lomo = u;
+  }
+  return { quad, parcial, lomo, area: areaPoli(quad) / n, params: mejor.params, puntos: mejor.puntos };
+}
+/* Hoja de un dossier: si por un lado se ha colado la espiral (anillas) y el canto de las hojas
+   de debajo, se busca hacia dentro el borde de verdad de la hoja y se mueve ese lado. */
+function quitarEspiral(g, w, h, q, umbral, bruto) {
+  q = q.map((p) => p.slice());
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
+    // ancho de la hoja en esa dirección
+    const c = q[(k + 2) % 4], prof = Math.abs((c[0] - a[0]) * nx + (c[1] - a[1]) * ny);
+    const maxS = Math.round(prof * 0.16);
+    let mejorF = 0, mejorS = 0;
+    for (let s = Math.max(5, Math.round(prof * 0.03)); s <= maxS; s++) {
+      let ok = 0, val = 0;
+      for (let i = 0; i < 24; i++) {
+        const t = 0.1 + 0.8 * (i + 0.5) / 24, px = a[0] + (b[0] - a[0]) * t - nx * s, py = a[1] + (b[1] - a[1]) * t - ny * s;
+        const di = muestra(g, w, h, px - nx * 1.5, py - ny * 1.5), fu = muestra(g, w, h, px + nx * 1.5, py + ny * 1.5);
+        if (di < 0 || fu < 0) continue;
+        val++; if (di - fu > umbral) ok++;
+      }
+      const f = val >= 12 ? ok / val : 0;
+      if (f > mejorF + 0.05) { mejorF = f; mejorS = s; }
+    }
+    if (mejorF < 0.3) continue;
+    // en la franja que se quitaría tiene que haber anillas: un dibujo que se repite a lo largo del lado
+    const var1 = bruto ? anillas(bruto, w, h, a, b, nx, ny, mejorS) : 0;
+    if (var1 < 0.35) continue;
+    q[k] = [a[0] - nx * mejorS, a[1] - ny * mejorS];
+    q[(k + 1) % 4] = [b[0] - nx * mejorS, b[1] - ny * mejorS];
+  }
+  // las esquinas movidas por dos lados: recalcular como cruce de rectas
+  return q;
+}
+/* ¿Hay anillas de espiral en la franja? Se mira si el claro-oscuro a lo largo del lado se repite
+   con un paso regular (autocorrelación). Devuelve de 0 (nada) a 1 (dibujo muy regular). */
+function anillas(bruto, w, h, a, b, nx, ny, S) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), N = Math.max(60, Math.round(L * 1.5));
+  let mejor = 0;
+  for (let fr = 0.15; fr < 0.9; fr += 0.1) {
+    const v = new Float32Array(N); let malos = 0;
+    for (let i = 0; i < N; i++) {
+      const t = 0.05 + 0.9 * i / (N - 1), x = a[0] + (b[0] - a[0]) * t - nx * S * fr, y = a[1] + (b[1] - a[1]) * t - ny * S * fr;
+      const m = muestra(bruto, w, h, x, y); if (m < 0) malos++; v[i] = m < 0 ? 0 : m;
+    }
+    if (malos > N * 0.3) continue;
+    // quitar la tendencia (media móvil) y normalizar
+    const W = Math.round(N / 12), d = new Float32Array(N);
+    for (let i = 0; i < N; i++) { let s = 0, c = 0; for (let j = Math.max(0, i - W); j <= Math.min(N - 1, i + W); j++) { s += v[j]; c++; } d[i] = v[i] - s / c; }
+    let e = 0; for (let i = 0; i < N; i++) e += d[i] * d[i];
+    if (e / N < 9) continue; // sin contraste
+    const paso = N / L; // muestras por píxel
+    for (let lag = Math.round(3 * paso); lag <= Math.round(Math.max(w, h) / 18 * paso); lag++) {
+      let s = 0; for (let i = 0; i + lag < N; i++) s += d[i] * d[i + lag];
+      const r = s / e * N / (N - lag);
+      if (r > mejor) mejor = r;
+    }
+  }
+  return mejor;
+}
+function dentroDe(q, p, m) {
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    if (cruz(a, b, p) / L < -m) return false;
+  }
+  return true;
+}
+function integral(g, w, h, t) {
   const ii = new Int32Array((w + 1) * (h + 1));
-  for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) { s += bin[y * w + x]; ii[(y + 1) * (w + 1) + x + 1] = ii[y * (w + 1) + x + 1] + s; } }
+  for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) { s += g[y * w + x] > t ? 1 : 0; ii[(y + 1) * (w + 1) + x + 1] = ii[y * (w + 1) + x + 1] + s; } }
+  return ii;
+}
+function candidatos(ii, w, h, libro, R) {
+  const n = w * h;
+  // erosión (separa la hoja de otras cosas claras pegadas: la espiral, la hoja de debajo…)
   const er = new Uint8Array(n), full = (2 * R + 1) ** 2;
   for (let y = R; y < h - R; y++) for (let x = R; x < w - R; x++) {
     const a = ii[(y - R) * (w + 1) + (x - R)], b = ii[(y - R) * (w + 1) + (x + R + 1)],
       c = ii[(y + R + 1) * (w + 1) + (x - R)], d = ii[(y + R + 1) * (w + 1) + (x + R + 1)];
     er[y * w + x] = d - b - c + a === full ? 1 : 0;
   }
-  // Componentes conexas
+  // los bordes de la imagen cuentan como hoja si la hoja se sale un poco (no se erosionan hacia fuera)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (x >= R && y >= R && x < w - R && y < h - R) continue;
+    const X = Math.min(w - 1 - R, Math.max(R, x)), Y = Math.min(h - 1 - R, Math.max(R, y));
+    er[y * w + x] = er[Y * w + X];
+  }
   const lab = new Int32Array(n), pila = new Int32Array(n), areas = [0];
   let nl = 0;
   for (let i = 0; i < n; i++) {
@@ -467,59 +702,46 @@ function detectarHojaR(g, w, h, libro, R) {
     areas.push(a);
   }
   const cand = [];
-  for (let l = 1; l <= nl; l++) if (areas[l] > n * 0.08) cand.push(l);
+  for (let l = 1; l <= nl; l++) if (areas[l] > n * 0.06) cand.push(l);
   cand.sort((a, b) => areas[b] - areas[a]);
-  let mejor = null;
-  // Libro abierto: la sombra del lomo puede partirlo en dos; se prueban juntas las dos zonas mayores
-  const grupos = cand.slice(0, 3).map((l) => [l]);
-  if (libro && cand.length >= 2 && areas[cand[1]] > areas[cand[0]] * 0.35) grupos.unshift([cand[0], cand[1]]);
+  const grupos = cand.slice(0, 2).map((l) => [l]);
+  if (libro && cand.length >= 2 && areas[cand[1]] > areas[cand[0]] * 0.3) grupos.push([cand[0], cand[1]]);
+  const res = [];
   for (const grupo of grupos) {
-    // extremos por fila → envolvente convexa
     const pts = [], hueco = [];
     for (let y = 0; y < h; y++) {
       let x0 = -1, x1 = -1; const o = y * w;
-      let a0 = -1, a1 = -1, b0 = -1, b1 = -1; // extremos de cada una de las dos páginas (modo libro)
+      let a0 = -1, a1 = -1, b0 = -1, b1 = -1;
       for (let x = 0; x < w; x++) {
         const L = lab[o + x];
-        if (!grupo.includes(L)) continue;
+        if (L !== grupo[0] && L !== grupo[1]) continue;
         if (x0 < 0) x0 = x; x1 = x;
         if (grupo.length === 2) { if (L === grupo[0]) { if (a0 < 0) a0 = x; a1 = x; } else { if (b0 < 0) b0 = x; b1 = x; } }
       }
       if (x0 >= 0) { pts.push([x0, y]); if (x1 !== x0) pts.push([x1, y]); }
-      // el hueco entre las dos páginas en esta fila = el lomo / la espiral
       if (a0 >= 0 && b0 >= 0) { if (a1 < b0) hueco.push([(a1 + b0) / 2, y]); else if (b1 < a0) hueco.push([(b1 + a0) / 2, y]); }
     }
     const env = envolvente(pts);
     const q = cuadDesdeEnvolvente(env);
     if (!q) continue;
     const aq = areaPoli(q), ae = areaPoli(env);
-    if (aq < n * 0.1 || aq / ae < 0.9) continue; // no parece un rectángulo
+    if (aq < n * 0.08 || aq / ae < 0.85) continue;
     let quad = ordenarEsquinas(q);
-    // convexo y ángulos razonables
     let ok = true;
     for (let k = 0; k < 4; k++) {
       const a = quad[(k + 3) % 4], b = quad[k], c = quad[(k + 1) % 4];
       if (cruz(a, b, c) <= 0) { ok = false; break; }
       const v1 = [a[0] - b[0], a[1] - b[1]], v2 = [c[0] - b[0], c[1] - b[1]];
       const ang = Math.acos((v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2))) * 180 / Math.PI;
-      if (ang < 40 || ang > 140) { ok = false; break; }
+      if (ang < 45 || ang > 135) { ok = false; break; }
     }
     if (!ok) continue;
-    // deshacer la erosión: separar cada esquina un poco del centro
+    // deshacer la erosión
     const cx = quad.reduce((s, p) => s + p[0], 0) / 4, cy = quad.reduce((s, p) => s + p[1], 0) / 4;
-    quad = quad.map(([x, y]) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1; return [x + dx / d * R * 0.6, y + dy / d * R * 0.6]; });
-    const m = 3;
-    const parcial = quad.some(([x, y]) => x < m || y < m || x > w - 1 - m || y > h - 1 - m);
-    let lomo = null;
-    if (hueco.length > h * 0.1) {
-      const Hi = homografia(quad, [[0, 0], [1, 0], [1, 1], [0, 1]]);
-      const us = hueco.map(([x, y]) => (Hi[0] * x + Hi[1] * y + Hi[2]) / (Hi[6] * x + Hi[7] * y + 1)).sort((a, b) => a - b);
-      const u = us[us.length >> 1]; // mediana
-      if (u > 0.25 && u < 0.75) lomo = u;
-    }
-    mejor = { quad, parcial, lomo }; break;
+    quad = quad.map(([x, y]) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1; return [x + dx / d * R * 1.3, y + dy / d * R * 1.3]; });
+    res.push({ quad, area: aq, relleno: aq / ae, hueco });
   }
-  return mejor;
+  return res;
 }
 
 /* Modo libro: dónde está el lomo o la espiral (la franja vertical menos blanca cerca del centro).
@@ -662,6 +884,60 @@ const aBlob = (c, q = 0.9) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q))
 
 const MAX_LADO = 2600; // px del lado largo del resultado
 
+/* ---------- Revisión automática: datos de cada página para detectar las dudosas ---------- */
+function analizarImagen(px, w, h) {
+  const s = Math.max(1, Math.floor(Math.sqrt(w * h / 200000)));
+  const gw = Math.floor(w / s), gh = Math.floor(h / s), g = new Float32Array(gw * gh);
+  let blanco = 0, oscuro = 0, n = 0;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = ((y * s) * w + x * s) * 4, r = px[i], gg = px[i + 1], b = px[i + 2];
+    const mn = Math.min(r, gg, b), mx = Math.max(r, gg, b);
+    if (mn > 140 && mx - mn < 45) blanco++;
+    if (mn < 110) oscuro++;
+    g[y * gw + x] = (r * 77 + gg * 150 + b * 29) >> 8; n++;
+  }
+  // nitidez: energía del laplaciano en la zona central
+  let e = 0, ne = 0;
+  for (let y = Math.floor(gh * 0.1); y < gh * 0.9; y++) for (let x = Math.floor(gw * 0.1); x < gw * 0.9; x++) {
+    const i = y * gw + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - gw] - g[i + gw]; e += l * l; ne++;
+  }
+  // miniatura 24x32 normalizada (para encontrar repetidas)
+  const MW = 24, MH = 32, mini = new Float32Array(MW * MH);
+  for (let my = 0; my < MH; my++) for (let mx = 0; mx < MW; mx++) {
+    let a = 0, c = 0;
+    for (let y = Math.floor(my * gh / MH); y < Math.floor((my + 1) * gh / MH); y++)
+      for (let x = Math.floor(mx * gw / MW); x < Math.floor((mx + 1) * gw / MW); x++) { a += g[y * gw + x]; c++; }
+    mini[my * MW + mx] = c ? a / c : 0;
+  }
+  let m = 0; for (const v of mini) m += v; m /= mini.length;
+  let sd = 0; for (let i = 0; i < mini.length; i++) { mini[i] -= m; sd += mini[i] * mini[i]; }
+  sd = Math.sqrt(sd / mini.length) || 1; for (let i = 0; i < mini.length; i++) mini[i] /= sd;
+  // detalle fino (letras y palabras): rejilla 96x128 menos su versión suavizada, normalizada
+  const DW = 96, DH = 128, base = new Float32Array(DW * DH), det = new Float32Array(DW * DH);
+  for (let y = 0; y < DH; y++) for (let x = 0; x < DW; x++) {
+    let a = 0, c = 0;
+    for (let yy = Math.floor(y * gh / DH); yy < Math.max(Math.floor(y * gh / DH) + 1, Math.floor((y + 1) * gh / DH)); yy++)
+      for (let xx = Math.floor(x * gw / DW); xx < Math.max(Math.floor(x * gw / DW) + 1, Math.floor((x + 1) * gw / DW)); xx++) { a += g[Math.min(gh - 1, yy) * gw + Math.min(gw - 1, xx)]; c++; }
+    base[y * DW + x] = a / c;
+  }
+  let norma = 0;
+  for (let y = 0; y < DH; y++) for (let x = 0; x < DW; x++) {
+    let a = 0, c = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < DW && Y < DH) { a += base[Y * DW + X]; c++; } }
+    const v = base[y * DW + x] - a / c; det[y * DW + x] = v; norma += v * v;
+  }
+  norma = Math.sqrt(norma) || 1; for (let i = 0; i < det.length; i++) det[i] /= norma;
+  return { blanco: blanco / n, oscuro: oscuro / n, nitidez: ne ? e / ne : 0, mini, det };
+}
+function difMini(a, b) {
+  let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length;
+}
+/* Parecido del detalle fino entre dos páginas: 1 = idénticas, 0 = nada que ver */
+function parecido(a, b) {
+  if (!a.det || !b.det) return 0;
+  let s = 0; for (let i = 0; i < a.det.length; i++) s += a.det[i] * b.det[i]; return s;
+}
+
 /* Busca, desde cada borde hacia dentro (hasta un 12 %), las líneas que no son papel. */
 function recorteBordes(px, w, h) {
   const L = (x, y) => { const i = (y * w + x) * 4; return Math.min(px[i], px[i + 1], px[i + 2]); };
@@ -714,6 +990,7 @@ async function procesar(p) {
   // Encuadre fino: quitar las tiras del borde que no son papel (espiral, mesa, sombra)
   const rc = recorteBordes(px, ow, oh);
   if (rc.x0 || rc.y0 || rc.x1 < ow || rc.y1 < oh) { px = recortar(px, ow, rc); ow = rc.x1 - rc.x0; oh = rc.y1 - rc.y0; }
+  p.analisis = analizarImagen(px, ow, oh); // antes de filtros y realce
   if (p.filtro !== 'color') enfocar(px, ow, oh);
   aplicarFiltro(px, ow, oh, p.filtro);
   let c = lienzo(ow, oh); c.getContext('2d').putImageData(new ImageData(px, ow, oh), 0, 0);
@@ -749,7 +1026,7 @@ let modo = localStorage.getItem('escaner-modo') || 'auto';
 let bucle = 0, ultimo = null, suave = null, estableDesde = 0, perdidoDesde = 0, armado = true;
 let firmaUltima = null, quadCaptura = null, capturando = false, ultimaDet = null;
 let T_ESTABLE = Number(localStorage.getItem('escaner-espera')) || 700; // ms quieta antes de disparar
-const UMBRAL_NUEVA = 0.45, UMBRAL_REPETIDA = 0.03; // la segunda solo evita repetir una imagen idéntica
+const UMBRAL_NUEVA = 0.45, UMBRAL_REPETIDA = 0.12; // por debajo de 0.12 es la misma hoja (solo cambia el ruido de la cámara)
 let tapadaDesde = 0;
 let libro = localStorage.getItem('escaner-libro') === '1';
 
@@ -792,7 +1069,7 @@ function cerrarCamara() {
   stream = null; pista = null;
   try { wakeLock?.release(); } catch {} wakeLock = null;
 }
-function reiniciarDeteccion() { historialNit.length = 0; ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
+function reiniciarDeteccion() { firmaPrev = null; recientes.length = 0; recientesParcial.length = 0; previoDet = null; historialNit.length = 0; ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
 
 // Coordenadas de vídeo → pantalla (object-fit: cover)
 function mapa() {
@@ -801,7 +1078,8 @@ function mapa() {
   return { s, ox: (W - vw * s) / 2, oy: (H - vh * s) / 2, W, H };
 }
 
-let tUltDet = 0;
+let tUltDet = 0, previoDet = null, firmaPrev = null;
+const recientesParcial = [], recientes = []; // últimas detecciones: se usa la mediana de cada esquina (quita temblores)
 const historialNit = [];
 const cNit = lienzo(1, 1), xNit = cNit.getContext('2d', { willReadFrequently: true });
 /* Nitidez = energía del laplaciano en el centro de la hoja, a resolución media */
@@ -829,33 +1107,43 @@ function cuadro(t) {
   const w = Math.round(vw * k), h = Math.round(vh * k);
   if (det.width !== w || det.height !== h) { det.width = w; det.height = h; }
   dx.drawImage(video, 0, 0, w, h);
-  const g = desenfoque(blancura(dx.getImageData(0, 0, w, h).data, w * h), w, h, 2);
-  const r = detectarHoja(g, w, h, libro);
+  const bl = blancura(dx.getImageData(0, 0, w, h).data, w * h), g = desenfoque(bl, w, h, 2);
+  const r = detectarHoja(g, w, h, libro, previoDet, bl);
+  previoDet = r && !r.parcial ? r.quad : null;
   const ahora = performance.now();
   if (r) {
-    const quad = r.quad.map(([x, y]) => [x / k, y / k]);
+    recientes.push(r.quad.map(([x, y]) => [x / k, y / k])); if (recientes.length > 5) recientes.shift();
+    // «se sale del encuadre» solo cuenta si pasa en la mayoría de las últimas detecciones (si no, parpadea)
+    recientesParcial.push(r.parcial); if (recientesParcial.length > 5) recientesParcial.shift();
+    const parcial = recientesParcial.filter(Boolean).length * 2 > recientesParcial.length;
+    const med = (v) => { const o = v.slice().sort((a, b) => a - b); return o[o.length >> 1]; };
+    const quad = recientes.length < 3 ? recientes[recientes.length - 1]
+      : [0, 1, 2, 3].map((i) => [med(recientes.map((q) => q[i][0])), med(recientes.map((q) => q[i][1]))]);
     const diag = Math.hypot(vw, vh);
     const mov = ultimo ? Math.max(...quad.map((p, i) => dist(p, ultimo[i]))) / diag : 1;
-    if (mov > 0.015 || r.parcial) estableDesde = ahora;
+    if (mov > 0.015 || parcial) estableDesde = ahora;
     ultimo = quad;
     // la mano tapando la hoja (hoja cortada) cuenta como «pasando página»
-    if (r.parcial) { if (!tapadaDesde) tapadaDesde = ahora; if (ahora - tapadaDesde > 200) armado = true; } else tapadaDesde = 0;
+    if (parcial) { if (!tapadaDesde) tapadaDesde = ahora; if (ahora - tapadaDesde > 200) armado = true; } else tapadaDesde = 0;
     perdidoDesde = 0;
     suave = suave ? suave.map((p, i) => [p[0] * 0.5 + quad[i][0] * 0.5, p[1] * 0.5 + quad[i][1] * 0.5]) : quad;
     const f = firma(g, w, h, r.quad);
-    ultimaDet = { quad, parcial: r.parcial, firma: f, lomo: !libro ? 0.5 : r.lomo != null ? r.lomo : buscarLomo(g, w, h, r.quad) };
+    // el contenido también tiene que estar quieto (la mano pasando la página cambia lo que se ve)
+    if (difFirma(f, firmaPrev) > 0.15) { estableDesde = ahora; historialNit.length = 0; }
+    firmaPrev = f;
+    ultimaDet = { quad, parcial, firma: f, lomo: !libro ? 0.5 : r.lomo != null ? r.lomo : buscarLomo(g, w, h, r.quad) };
     // ¿se puede volver a disparar? (has cambiado de hoja o la has movido mucho)
     // (al pasar la página la mano tapa la hoja: la detección se pierde o se mueve)
-    if (!armado && (mov > 0.05 || difFirma(f, firmaUltima) > UMBRAL_NUEVA)) armado = true;
+    if (!armado && (mov > 0.05 || difFirma(f, firmaUltima) > UMBRAL_NUEVA)) { armado = true; historialNit.length = 0; estableDesde = ahora; }
   } else {
     if (!perdidoDesde) perdidoDesde = ahora;
-    if (ahora - perdidoDesde > 250) { ultimo = null; suave = null; ultimaDet = null; estableDesde = ahora; }
+    if (ahora - perdidoDesde > 250) { ultimo = null; suave = null; ultimaDet = null; estableDesde = ahora; recientes.length = 0; recientesParcial.length = 0; }
     if (ahora - perdidoDesde > 200) armado = true;
   }
   // Estado + disparo automático
   let prog = 0, txt;
   if (!ultimaDet) txt = 'Buscando la hoja…';
-  else if (ultimaDet.parcial) txt = 'No se ve la hoja entera';
+  else if (ultimaDet.parcial) txt = 'La hoja se sale · aleja un poco el móvil';
   else if (modo === 'manual') txt = 'Hoja detectada · pulsa para hacer la foto';
   else if (!armado) txt = `${paginas.length} ✓ · pasa la página`;
   else {
@@ -864,8 +1152,9 @@ function cuadro(t) {
     // Nitidez: no dispara mientras la cámara está enfocando o la imagen tiembla
     const nit = medirNitidez(ultimaDet.quad);
     historialNit.push([ahora, nit]); while (historialNit.length && historialNit[0][0] < ahora - 1500) historialNit.shift();
-    const mejorNit = Math.max(...historialNit.map((x) => x[1]));
-    const nitida = nit >= mejorNit * 0.88 || ahora - estableDesde > 2500;
+    // referencia: lo más nítido que se ha visto de esta hoja (percentil 75, para no fiarse de un pico suelto)
+    const ord = historialNit.map((x) => x[1]).sort((a, b) => a - b), mejorNit = ord[Math.floor(ord.length * 0.75)];
+    const nitida = nit >= mejorNit * 0.85 || ahora - estableDesde > 2500;
     if (prog >= 1 && !nitida) { txt = 'Enfocando…'; prog = 0.97; }
     else if (prog >= 1) {
       // ¿es otra página? (evita repetir la misma si la mano pasa sin girarla)
@@ -914,6 +1203,7 @@ async function capturar(auto) {
       : ultimaDet ? ultimaDet.quad.map(([x, y]) => [Math.min(vw, Math.max(0, x)), Math.min(vh, Math.max(0, y))])
       : [[vw * 0.05, vh * 0.05], [vw * 0.95, vh * 0.05], [vw * 0.95, vh * 0.95], [vw * 0.05, vh * 0.95]];
     firmaUltima = ultimaDet ? ultimaDet.firma : null; quadCaptura = quad; armado = false;
+    const sinHoja = !ultimaDet || ultimaDet.parcial;
     const original = await aBlob(c, 0.85);
     const t = ultimaDet ? ultimaDet.lomo : 0.5;
     const mid = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -924,7 +1214,7 @@ async function capturar(auto) {
     for (const q of quads) {
       const p = {
         id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), toma,
-        orden: paginas.length, quad: q, filtro: localStorage.getItem('escaner-filtro') || 'mejorado', giro: 0, original,
+        orden: paginas.length, quad: q, filtro: localStorage.getItem('escaner-filtro') || 'mejorado', giro: 0, original, sinHoja,
       };
       paginas.push(p); await DB.guardar(p);
       encolar(p);
@@ -946,7 +1236,7 @@ function refrescarMiniatura() {
 
 /* ---------------- Revisión ---------------- */
 function pintarRejilla() {
-  ordenar();
+  pintarAvisoDudas();
   $('#revTitulo').textContent = paginas.length === 1 ? '1 página' : `${paginas.length} páginas`;
   const r = $('#rejilla'); r.innerHTML = '';
   if (!paginas.length) { r.innerHTML = '<div class="vacio">No hay páginas. Pulsa «+ Añadir».</div>'; }
@@ -958,6 +1248,7 @@ function pintarRejilla() {
     img.decoding = 'async'; if (p.resultado) img.src = urlDe(p);
     d.append(img);
     const s = document.createElement('span'); s.textContent = i + 1; d.append(s);
+    if (p.dudas && p.dudas.length) { const e = document.createElement('em'); e.textContent = 'Dudosa'; d.append(e); }
     if (p.procesando || !p.resultado) { const c = document.createElement('div'); c.className = 'cargando'; c.textContent = 'Procesando…'; d.append(c); }
     d.onclick = () => abrirEdicion(p);
     r.append(d);
@@ -1103,6 +1394,82 @@ function segmento(id) {
 }
 const valTam = segmento('#segTam'), valCal = segmento('#segCal');
 
+const LISTA = 'revision';
+const confirmar = async (texto) => confirm(texto);
+
+/* ---------------- Revisión de páginas dudosas ---------------- */
+// Comprobaciones automáticas (en el móvil, sin internet). Tú decides si se borran.
+const LIMITE_BLANCO = 0.45, LIMITE_REPETIDA = 0.8, LIMITE_BORROSA = 0.3, LIMITE_VACIA = 0.003;
+function calcularDudas() {
+  ordenar();
+  const nits = paginas.filter((p) => p.analisis).map((p) => p.analisis.nitidez).sort((a, b) => a - b);
+  const med = nits.length >= 4 ? nits[nits.length >> 1] : 0; // la nitidez se compara con el resto del documento
+  paginas.forEach((p, i) => {
+    const m = [];
+    p.duplicadaDe = null;
+    if (!p.revisada) {
+      if (p.sinHoja || p.revisar) m.push('No se encontró bien la hoja al hacer la foto');
+      const a = p.analisis;
+      if (a) {
+        if (a.blanco < LIMITE_BLANCO) m.push('No parece una hoja (hay poco papel blanco: ¿la mano, la mesa…?)');
+        else if (a.oscuro < LIMITE_VACIA) m.push('Parece una página en blanco');
+        if (med && a.nitidez < med * LIMITE_BORROSA) m.push('Está borrosa (se movió o no enfocó)');
+        const ant = paginas[i - 1];
+        if (ant && ant.analisis && parecido(a, ant.analisis) > LIMITE_REPETIDA) { m.push(`Repetida: es igual que la página ${i}`); p.duplicadaDe = ant; }
+      }
+    }
+    p.dudas = m;
+  });
+  return paginas.filter((p) => p.dudas.length);
+}
+function pintarAvisoDudas() {
+  const b = $('#bDudosas'); if (!b) return;
+  const n = calcularDudas().length;
+  b.hidden = !n;
+  b.textContent = n === 1 ? '1 página dudosa · Revisar' : `${n} páginas dudosas · Revisar`;
+}
+let colaDudas = [], idxDuda = 0;
+function abrirDudosas() {
+  colaDudas = calcularDudas(); idxDuda = 0;
+  if (!colaDudas.length) { toast('No hay páginas dudosas ✓'); return; }
+  mostrar('dudosas'); pintarDuda();
+}
+function volverLista() { pintarRejilla(); mostrar(LISTA); }
+function pintarDuda() {
+  // salta las que ya no existen (borradas mientras tanto)
+  while (idxDuda < colaDudas.length && !paginas.includes(colaDudas[idxDuda])) idxDuda++;
+  if (idxDuda >= colaDudas.length) { toast('Revisión terminada ✓'); volverLista(); return; }
+  const p = colaDudas[idxDuda], quedan = colaDudas.length - idxDuda;
+  $('#duTitulo').textContent = `Dudosa ${idxDuda + 1} de ${colaDudas.length}`;
+  $('#duPag').textContent = `Página ${paginas.indexOf(p) + 1}`;
+  $('#duFoto').src = urlDe(p);
+  const ul = $('#duMotivo'); ul.innerHTML = '';
+  for (let t of p.dudas) {
+    // el número de la página anterior puede haber cambiado al borrar otras
+    if (t.startsWith('Repetida')) t = p.duplicadaDe && paginas.includes(p.duplicadaDe) ? `Repetida: es igual que la página ${paginas.indexOf(p.duplicadaDe) + 1}` : 'Repetida (la otra ya está borrada: puedes mantener esta)';
+    const li = document.createElement('li'); li.textContent = t; ul.append(li);
+  }
+  const otra = p.duplicadaDe && paginas.includes(p.duplicadaDe) ? p.duplicadaDe : null;
+  $('#duOtraCaja').hidden = !otra;
+  if (otra) { $('#duOtra').src = urlDe(otra); $('#duOtraTxt').textContent = `Página ${paginas.indexOf(otra) + 1} (la anterior)`; }
+  $('#duTodas').textContent = quedan === 1 ? 'Borrar esta' : `Borrar las ${quedan} dudosas que quedan`;
+}
+async function borrarPagina(p) {
+  paginas = paginas.filter((x) => x !== p);
+  if (p.url) URL.revokeObjectURL(p.url);
+  await DB.borrar(p.id);
+}
+$('#bDudosas').onclick = () => abrirDudosas();
+$('#duAtras').onclick = () => volverLista();
+$('#duBorrar').onclick = async () => { await borrarPagina(colaDudas[idxDuda]); await guardarOrden(); idxDuda++; pintarDuda(); };
+$('#duMantener').onclick = async () => { const p = colaDudas[idxDuda]; p.revisada = true; await DB.guardar(p); idxDuda++; pintarDuda(); };
+$('#duTodas').onclick = async () => {
+  const resto = colaDudas.slice(idxDuda).filter((p) => paginas.includes(p));
+  if (!(await confirmar(resto.length === 1 ? '¿Borrar esta página?' : `¿Borrar las ${resto.length} páginas dudosas que quedan?`, 'Borrar'))) return;
+  for (const p of resto) await borrarPagina(p);
+  await guardarOrden(); idxDuda = colaDudas.length; pintarDuda();
+};
+
 /* ---------------- Eventos ---------------- */
 $('#bEmpezar').onclick = () => empezar();
 $('#bContinuar').onclick = () => { pintarRejilla(); mostrar('revision'); };
@@ -1126,6 +1493,7 @@ function atras() {
   if (pantalla === 'camara') { cerrarCamara(); if (paginas.length) { pintarRejilla(); mostrar('revision'); } else pintarInicio(); }
   else if (pantalla === 'edicion') $('#edCancelar').click();
   else if (pantalla === 'revision') pintarInicio();
+  else if (pantalla === 'dudosas') volverLista();
 }
 // El gesto de volver del iPhone (deslizar desde el borde) y el botón atrás del navegador hacen lo mismo
 history.replaceState({ escaner: 1 }, '');
@@ -1176,6 +1544,8 @@ $('#bBorrarTodo').onclick = async () => {
 };
 $('#bPdf').onclick = async () => {
   if (paginas.some((p) => p.procesando || !p.resultado)) { toast('Espera, aún se están procesando páginas…'); await cola; }
+  const n = calcularDudas().length;
+  if (n && await confirmar(`Hay ${n === 1 ? '1 página dudosa' : n + ' páginas dudosas'} (¿la mano, repetidas, borrosas…?). ¿Quieres revisarlas antes de crear el PDF?`, 'Revisar')) { abrirDudosas(); return; }
   abrirHoja();
 };
 
@@ -1256,7 +1626,7 @@ function pintarInicio() {
 })();
 
 // Para pruebas
-window.__escaner = { recorteBordes, enfocar, buscarLomo, blancura, firma, difFirma, detectarHoja, desenfoque, grises, homografia, enderezar, hacerPDF, procesar, get paginas() { return paginas; } };
+window.__escaner = { parecido, encolar, pintarRejilla, calcularDudas, analizarImagen, difMini, recorteBordes, enfocar, buscarLomo, blancura, firma, difFirma, detectarHoja, desenfoque, grises, homografia, enderezar, hacerPDF, procesar, get paginas() { return paginas; } };
 </script>
 </body>
 </html>
