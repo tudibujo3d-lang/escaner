@@ -96,6 +96,7 @@
   #revBot .btn { flex: 1; }
   .vacio { grid-column: 1 / -1; color: var(--sub); text-align: center; margin-top: 40px; }
   /* Dudosas */
+  #bPausa { position: absolute; right: 16px; bottom: calc(var(--sb) + 192px); white-space: nowrap; font-size: 14px; font-weight: 700; color: #fff; background: rgba(0,0,0,.5); border-radius: 18px; padding: 9px 12px; min-height: 40px; }
   #bVuelta { margin: 10px 14px 0; padding: 10px 14px; border-radius: 12px; background: #1d2433; color: #9cc1ff; font-weight: 600; text-align: left; border: 1px solid #2f3d5a; min-height: 44px; font-size: 14px; }
   #bDudosas { margin: 10px 14px 0; padding: 12px 14px; border-radius: 12px; background: #3a2a00; color: #ffcf5a; font-weight: 700; text-align: left; border: 1px solid #6b4f00; min-height: 44px; }
   .pag em { position: absolute; right: 6px; top: 6px; background: #ffb400; color: #000; border-radius: 9px; font-size: 12px; font-style: normal; font-weight: 700; padding: 1px 8px; }
@@ -178,6 +179,7 @@
     <button class="ico" id="bCam" aria-label="Cambiar cámara" hidden><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13.5a2.5 2.5 0 1 0 5 0"/><path d="M14.5 13.5l-1.2-1.2M14.5 13.5l1.2-1.2"/></svg></button>
   </div>
   <div id="estado">Buscando la hoja…</div>
+  <button id="bPausa" aria-label="Pausa antes de cada foto">⏱ 1,5 s</button>
   <div id="camBot">
     <button id="miniatura" aria-label="Ver páginas"></button>
     <button id="disparo" aria-label="Hacer foto">
@@ -1036,7 +1038,10 @@ let stream = null, pista = null, camaras = [], camIdx = -1, linterna = false, wa
 let modo = localStorage.getItem('escaner-modo') || 'auto';
 let bucle = 0, ultimo = null, suave = null, estableDesde = 0, perdidoDesde = 0, armado = true;
 let firmaUltima = null, quadCaptura = null, capturando = false, ultimaDet = null;
-let T_ESTABLE = Number(localStorage.getItem('escaner-espera')) || 700; // ms quieta antes de disparar
+// ms que la hoja tiene que estar quieta antes de disparar (el «paro» al pasar de página). Se cambia con el botón.
+const PAUSAS = [800, 1500, 2500];
+let T_ESTABLE = PAUSAS.includes(Number(localStorage.getItem('escaner-pausa'))) ? Number(localStorage.getItem('escaner-pausa')) : 1500;
+let fijo = null, lomoFijo = null; // contorno y línea que se enseñan: solo se mueven si el dossier se mueve de verdad
 const UMBRAL_NUEVA = 0.45, UMBRAL_REPETIDA = 0.12; // por debajo de 0.12 es la misma hoja (solo cambia el ruido de la cámara)
 let tapadaDesde = 0;
 let libro = localStorage.getItem('escaner-libro') === '1';
@@ -1080,7 +1085,7 @@ function cerrarCamara() {
   stream = null; pista = null;
   try { wakeLock?.release(); } catch {} wakeLock = null;
 }
-function reiniciarDeteccion() { firmaPrev = null; recientes.length = 0; recientesLomo.length = 0; recientesParcial.length = 0; previoDet = null; historialNit.length = 0; ultimo = null; suave = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
+function reiniciarDeteccion() { firmaPrev = null; recientes.length = 0; recientesLomo.length = 0; recientesParcial.length = 0; previoDet = null; historialNit.length = 0; ultimo = null; suave = null; fijo = null; lomoFijo = null; estableDesde = 0; perdidoDesde = performance.now(); armado = true; ultimaDet = null; }
 
 // Coordenadas de vídeo → pantalla (object-fit: cover)
 function mapa() {
@@ -1137,7 +1142,9 @@ function cuadro(t) {
     // la mano tapando la hoja (hoja cortada) cuenta como «pasando página»
     if (parcial) { if (!tapadaDesde) tapadaDesde = ahora; if (ahora - tapadaDesde > 200) armado = true; } else tapadaDesde = 0;
     perdidoDesde = 0;
-    suave = suave ? suave.map((p, i) => [p[0] * 0.5 + quad[i][0] * 0.5, p[1] * 0.5 + quad[i][1] * 0.5]) : quad;
+    // lo que se dibuja no tiembla: solo cambia cuando el contorno se ha movido más de un 1 %
+    if (!fijo || Math.max(...quad.map((p, i) => dist(p, fijo[i]))) / diag > 0.01) fijo = quad;
+    suave = suave ? suave.map((p, i) => [p[0] * 0.6 + fijo[i][0] * 0.4, p[1] * 0.6 + fijo[i][1] * 0.4]) : fijo;
     const f = firma(g, w, h, r.quad);
     // el contenido también tiene que estar quieto (la mano pasando la página cambia lo que se ve)
     if (difFirma(f, firmaPrev) > 0.15) { estableDesde = ahora; historialNit.length = 0; }
@@ -1149,10 +1156,12 @@ function cuadro(t) {
     const kq = quad.map(([x, y]) => [x * k, y * k]), alto = dist(kq[0], kq[3]) + dist(kq[1], kq[2]) > dist(kq[0], kq[1]) + dist(kq[3], kq[2]);
     let lomo = 0.5;
     if (libro) {
-      if (alto !== altoPrev) { recientesLomo.length = 0; altoPrev = alto; }
+      if (alto !== altoPrev) { recientesLomo.length = 0; lomoFijo = null; altoPrev = alto; }
       recientesLomo.push(alto ? buscarLomo(g, w, h, [kq[1], kq[2], kq[3], kq[0]]) : buscarLomo(g, w, h, kq));
-      if (recientesLomo.length > 5) recientesLomo.shift();
-      lomo = med(recientesLomo);
+      if (recientesLomo.length > 9) recientesLomo.shift();
+      const m = med(recientesLomo);
+      if (lomoFijo == null || Math.abs(m - lomoFijo) > 0.015) lomoFijo = m;
+      lomo = lomoFijo;
     }
     ultimaDet = { quad, parcial, firma: f, lomo, alto };
     // ¿se puede volver a disparar? (has cambiado de hoja o la has movido mucho)
@@ -1160,7 +1169,7 @@ function cuadro(t) {
     if (!armado && (mov > 0.05 || difFirma(f, firmaUltima) > UMBRAL_NUEVA)) { armado = true; historialNit.length = 0; estableDesde = ahora; }
   } else {
     if (!perdidoDesde) perdidoDesde = ahora;
-    if (ahora - perdidoDesde > 250) { ultimo = null; suave = null; ultimaDet = null; estableDesde = ahora; recientes.length = 0; recientesParcial.length = 0; recientesLomo.length = 0; }
+    if (ahora - perdidoDesde > 250) { ultimo = null; suave = null; fijo = null; lomoFijo = null; ultimaDet = null; estableDesde = ahora; recientes.length = 0; recientesParcial.length = 0; recientesLomo.length = 0; }
     if (ahora - perdidoDesde > 200) armado = true;
   }
   // Estado + disparo automático
@@ -1588,6 +1597,13 @@ $('#modo').onclick = (e) => {
   estableDesde = performance.now(); toast(modo === 'auto' ? 'Foto automática al quedarse quieta' : 'Foto manual con el botón');
 };
 $('#disparo').onclick = () => capturar(false);
+function pintarPausa() { $('#bPausa').textContent = '⏱ ' + String(T_ESTABLE / 1000).replace('.', ',') + ' s'; }
+pintarPausa();
+$('#bPausa').onclick = () => {
+  T_ESTABLE = PAUSAS[(PAUSAS.indexOf(T_ESTABLE) + 1) % PAUSAS.length];
+  localStorage.setItem('escaner-pausa', String(T_ESTABLE)); pintarPausa();
+  toast(`Espera ${String(T_ESTABLE / 1000).replace('.', ',')} s quieta antes de cada foto`);
+};
 function pintarLibro() { $('#bLibro').classList.toggle('on', libro); }
 pintarLibro();
 $('#bLibro').onclick = () => {
